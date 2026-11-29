@@ -7,6 +7,8 @@
 #include <QImage>
 #include <QSharedPointer>
 #include <QDateTime>
+#include <QPointer>
+#include <QList>
 
 #include "rtspviewerqt.h"
 #include "ZoomPanImageView.h"
@@ -50,6 +52,15 @@ public:
     void setOverlayEnabled(bool enabled) { overlayEnabled_ = enabled; }
     void setOverlayText(const QString& text) { overlayTopText_ = text; }
 
+    // 额外显示视图（如独立显示窗口）：每帧与主视图同步推送，视图销毁后自动失效
+    void addExtraView(ZoomPanImageView* v) {
+        extraViews_.removeAll(QPointer<ZoomPanImageView>());
+        if (v && !extraViews_.contains(QPointer<ZoomPanImageView>(v))) extraViews_.append(QPointer<ZoomPanImageView>(v));
+    }
+    void removeExtraView(ZoomPanImageView* v) { extraViews_.removeAll(QPointer<ZoomPanImageView>(v)); }
+    // 清理已销毁的额外视图（QPointer 已置空的项），独立窗口关闭时立即调用，避免无帧时空项残留
+    void purgeExtraViews() { extraViews_.removeAll(QPointer<ZoomPanImageView>()); }
+
 signals:
     void connected();
     void disconnected();
@@ -75,6 +86,9 @@ private:
     RtspViewerQt* viewer_ = nullptr;
     VideoRecorder* recorder_ = nullptr;
     QThread* recThread_ = nullptr;
+
+    // 额外显示视图列表（独立显示窗口）
+    QList<QPointer<ZoomPanImageView>> extraViews_;
 
     // 拉帧定时器
     QTimer* pullTimer_ = nullptr;

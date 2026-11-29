@@ -164,6 +164,9 @@
 </context>
 <context>
     <name>VideoWindowWidget</name>
+    <message><source>当前选中相机</source><translation>当前选中相机</translation></message>
+    <message><source>创建单独显示窗口</source><translation>创建单独显示窗口</translation></message>
+    <message><source>相机 %1</source><translation>相机 %1</translation></message>
     <message><source>双击改动文字信息</source><translation>双击改动文字信息</translation></message>
     <message><source>编辑顶部文字</source><translation>编辑顶部文字</translation></message>
     <message><source>顶部叠加文字：</source><translation>顶部叠加文字：</translation></message>

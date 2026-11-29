@@ -6,6 +6,107 @@
 
 ---
 
+### [2026-11-29] 独立显示窗口与主 UI 一致的左右裁剪（各 290，真实画面 1340×1080）
+**修改目标：** 独立显示窗口只显示真实画面区域：独立窗口显示范围与主 UI 一致：在原始视频流 1920×1080 画面上左右各裁 290，不裁上下，真实画面为 1340×1080。此前显示完整帧时，帧内黑边被算进画面宽度，拖窄窗口时边缘离真实画面还有距离，上下就已被等比缩小。
+
+**修改：**
+- `ZoomPanImageView.h`：新增 `setDisplayCenterCrop(w, h)` 和 `srcRectF()`；原有的 `heightForWidth`、`paintEvent`、`clampPan`、`zoomAt` 统一改用 `srcRectF()` 计算显示区域。未启用居中裁剪时，`srcRectF()` 仍返回原左右裁剪区域，主视图的 290/290 裁剪行为不变。
+- `multicameravideogrid.cpp`：`DetachedCameraWindow` 构造函数中对独立窗口视图调用 `setDisplayCrop(290, 290)`，与 `cameraview.cpp` / `mainwindow.cpp` 中主视图的裁剪一致；`ZoomPanImageView.h` 无改动，居中裁剪接口保留但当前未启用。
+- 裁剪只作用于显示取景，不改动帧数据，不影响录像和截图。
+
+**QC（内存/资源泄漏检查）：**
+- 仅新增两个 int 成员和一个按需计算的 QRectF，无堆分配、无新增对象、无新增连接、无定时器。
+- `paintEvent` 热路径中 `srcRectF()` 为栈上计算，无每帧分配。
+- 裁剪尺寸大于图像时用 `qMin` 限制，不会越界读取。
+- 独立窗口反复创建/关闭的生命周期与上一条记录一致，本次改动不增加新的资源。
+
+**光标修复：** 鼠标放在独立窗口标题栏上时显示成缩放/拖动样式。根因：窗口在 5px 边缘热区用 `setCursor` 设置缩放光标，标题栏和视频视图是内缩子控件，鼠标从边缘直接进入时窗口收不到移动事件，子控件又未设置光标，继承了残留的缩放光标。修复：`DetachedCameraWindow` 构造函数中标题栏显式 `setCursor(Qt::ArrowCursor)`；对标题栏和视频视图安装事件过滤器，`QEvent::Enter` 时清除窗口自身残留光标。
+**光标修复 QC：** 仅新增一个事件过滤器重载和两次 `installEventFilter`，过滤器随窗口销毁自动失效，无堆分配、无新连接、无定时器；独立窗口反复创建/关闭不增长资源。以上为代码审查结论，未做长时压测。
+
+**涉及文件：** `ZoomPanImageView.h`、`multicameravideogrid.cpp`
+**编译结果：** 待 Qt Creator qmake → Rebuild 验证
+**运行验证：** 打开独立窗口，应显示与主 UI 相同范围的 1340×1080 真实画面，无帧内左右黑边；拖窄窗口时，窗口边缘贴近真实画面后上下才开始缩小；滚轮缩放、放大后拖动平移正常；主视图显示不变。
+**风险点：** 左右裁剪量 290/290 与主视图写死一致，若主视图裁剪值调整，独立窗口需同步修改；窗口比例与 1340:1080 不一致时画面仍按等比例适应窗口，会有黑边，但窗口边缘靠近真实画面时才开始缩放。拖动窗口时画面按等比例适应窗口，窗口比例与画面不一致时会有黑边，如需消除可再加宽高比锁定。
+
+---
+
+### [2026-11-29] 多相机模式右键菜单：创建单独显示窗口
+**修改目标：** 在每个相机显示窗口上响应鼠标右键，弹出菜单“创建单独显示窗口”；点击后创建该相机独立于主界面的显示窗口，可拖动、可放大/缩小（滚轮缩放）、可关闭，不影响主界面、录像和截图。
+
+**实现：**
+- `cameraview.h/.cpp`：新增 `addExtraView/removeExtraView` 与 `extraViews_`（`QPointer` 列表）；`onPullFrame` 显示分支中，除主视图外同步推送同一帧到额外视图。独立窗口只持有自己的 `ZoomPanImageView`，不接管主视图所有权，也不参与录像和截图路径。
+- `multicameravideogrid.h/.cpp`：
+  - 新增 `DetachedCameraWindow`（匿名命名空间）：无边框窗口 + 自绘标题栏，风格参照主界面标题栏（高 32、底色 #020806、1px 绿色 #00cc88 边框、绿色文字与线条图标；最小化/最大化/关闭按钮悬停高亮，关闭按钮悬停变红）。标题栏左键拖动移动窗口（`startSystemMove`），双击最大化/还原；窗口边缘 5px 热区和四角可缩放（`startSystemResize`，带对应光标）；内部视图铺满，滚轮缩放复用 `ZoomPanImageView`（缩放范围 1~5 倍）；Esc 或关闭按钮关闭；`WA_DeleteOnClose`。
+  - 新增辅助类 `DetachedTitleBar`、`DetachedTitleButton`（匿名命名空间，自绘，不依赖 QML）。
+  - 新增 `VideoWindowWidget::openDetachedWindow()`：已有独立窗口时直接置前，避免重复创建；相机销毁时联动关闭窗口。
+  - `eventFilter`：视频视图右键按下时弹出菜单，选择后调用 `openDetachedWindow()`；菜单通过样式表设置为深色底（#020806）、绿色文字（#00cc88）、悬停高亮（#0d2a1e / #00ff99），与主界面一致。
+
+**按钮失效修复：** 独立窗口的最小化/最大化/关闭按钮最初不响应。根因：按钮未接受鼠标按下事件，事件冒泡到标题栏后触发 `startSystemMove()`，系统移动循环吞掉了释放事件，点击回调不会执行。修复：`DetachedTitleButton` 在按下事件中 `accept()` 并记录按下状态，释放时在按钮范围内才触发点击。
+
+**QC（内存/资源泄漏检查）：**
+- 对象所有权：标题栏、三个按钮、视图均为 Qt 父子关系；独立窗口带 `WA_DeleteOnClose`，关闭即销毁，不是只 `hide()`；`DetachedCameraWindow` 内 lambda 连接以窗口自身为上下文。
+- 发现并修复 1：原先用 `CameraView::destroyed` 联动关闭独立窗口，但 `~CameraView` 开头会 `disconnect(this, nullptr, nullptr, nullptr)` 断开全部连接，相机移除后独立窗口不会关闭、会残留。改为连接 `VideoWindowWidget::destroyed`（`removeCameraWindow` 必然 `deleteLater` 它）。
+- 发现并修复 2：右键菜单为 `exec()` 模态调用，期间相机被移除会导致 `this` 销毁；原写法菜单以 `this` 为父对象且是栈对象，存在重复释放和悬空调用风险。改为菜单不设父对象，并用 `QPointer` 守卫，`exec` 返回后确认控件仍存活才创建独立窗口。
+- 发现并修复 3：`extraViews_` 空项原先只在下一帧到来时清理，断流或无帧时会残留。新增 `CameraView::purgeExtraViews()`，由独立窗口视图的 `destroyed` 信号立即触发；`onPullFrame` 中的清理保留作兜底。该连接以 `CameraView` 为上下文，相机销毁时自动断开。
+- 热路径：`onPullFrame` 中向额外视图推帧仅遍历列表并调用 `setImage`，无新增堆分配；`setImage` 内部为已有缓冲复用的 memcpy。
+- 重复创建：已有独立窗口时只置前不重复创建（`detachedWin_` 为 `QPointer`）；反复打开/关闭推演下，窗口、视图、连接、列表项均随关闭释放，数量不增长。
+- 仍存在的风险：每个独立窗口每帧多一次约 8MB 的 memcpy，同时开多个时 CPU 会增加；以上结论为代码审查推演，尚未做真实长时压测。
+
+**涉及文件：** `cameraview.h`、`cameraview.cpp`、`multicameravideogrid.h`、`multicameravideogrid.cpp`
+**编译结果：** 待 Qt Creator qmake → Rebuild 验证
+**运行验证：** 右键相机画面 → 弹出菜单 → 点击后出现独立窗口并实时显示；拖动标题栏移动窗口；滚轮缩放，放大后左键拖动平移；点右上角关闭或按 Esc 可关闭，关闭后主界面视频、录像、截图不受影响；再次右键可重新创建；断开相机时独立窗口随之关闭。
+**风险点：**
+- 独立窗口显示的是带时间戳叠字的同一帧，与主视图一致。
+- 菜单文字“创建单独显示窗口”和窗口标题“相机 %1”已在四个 `.ts` 文件的 `VideoWindowWidget` context 补齐翻译，需执行 lrelease 后生效。
+- 多路独立窗口会各自多一次每帧 memcpy（约 8MB/帧），路数很多时 CPU 略增。
+
+---
+
+### [2026-11-29] 多相机模式新增“当前选中相机”提示条
+**修改目标：** 多相机模式下，点击左侧设备列表中的某个 SN（或直接点击视频画面）后，在对应相机画面下方显示一行绿色背景、橙色字体的提示：当前选中相机。
+
+**根因/背景：** `VideoWindowWidget::paintEvent` 中原有的选中文字绘制在窗口自身上，而视频视图是铺满窗口的子控件，会完全盖住父控件的绘制，该文字实际不可见，且样式（上方、半透明黑底、绿字）不符合要求。
+
+**修改：**
+- `multicameravideogrid.h`：`VideoWindowWidget` 新增成员 `selectedTip_`（QLabel）和方法 `raiseSelectedTip()`。
+- `multicameravideogrid.cpp`：
+  - 构造函数：创建提示条并挂在视频视图 `ZoomPanImageView` 上（浮在画面之上，不画进视频帧，因此不会进入录像和截图）；绿底橙字加粗 12px，大小只包住文字，默认隐藏，鼠标事件穿透，不影响点击选中和窗口拖动。
+  - `setSelected`：选中时贴底显示并提到最上层，取消选中时隐藏。
+  - 新增 `layoutSelectedTip()`：提示条贴视频视图左下角（边距 6px）；在 `setSelected`、窗口 `resizeEvent`、视频视图 Resize 事件（`eventFilter`）中调用，缩放或全屏后仍在左下角。
+  - `changeEvent`：语言切换时刷新提示条文字。
+  - `paintEvent`：删除被视频视图盖住的旧绘制逻辑。
+  - `applyCurrentLayout`：每次布局后调用 `raiseSelectedTip()`，保证提示条在视频视图之上。
+- 不涉及帧数据路径，不影响显示、录像和截图。
+
+**涉及文件：** `multicameravideogrid.h`、`multicameravideogrid.cpp`、`translations/app_zh_CN.ts`、`app_en_US.ts`、`app_ko_KR.ts`、`app_nl_NL.ts`（`VideoWindowWidget` context 新增“当前选中相机”：Selected camera / 현재 선택된 카메라 / Geselecteerde camera）
+**编译结果：** 待 Qt Creator qmake → Rebuild + lrelease 验证
+**运行验证：** 连接至少 2 台相机，点击左侧列表中不同 SN：对应画面下方出现绿底橙字“当前选中相机”，其他画面不显示；直接点击视频画面也应切换提示；缩放窗口、全屏切换后提示条仍贴底显示；切换语言后文字同步变化。
+**风险点：**
+- 提示条贴的是视频视图控件的左下角；若控件比例与画面比例不一致（画面两侧有黑边），提示条会落在黑边上而不是画面内，需要时可改为按画面实际绘制区域定位。
+- 新增翻译条目需执行 lrelease 后才会生效，否则英文、韩文、荷兰文模式下仍显示中文原文。
+
+---
+
+### [2026-11-29] 多相机模式点击设备列表切换相机后 IP 不更新
+**修改目标：** 修复多相机模式下，点击左侧设备列表选择不同 SN 的相机后，界面显示的 IP 地址不随之更新。
+
+**根因：**
+1. 设备列表点击走 `UiController::requestSelectDevice` 对应的槽，只更新 `curSelectedSn_`，既不通知 `CameraManager` 切换选中相机，也不刷新 `deviceIp`。
+2. 多相机模式下 `devAliveTimer_` 的定时回调在多相机分支提前 return，从不刷新 `deviceIp`，无法兜底。
+3. 视频网格 `MultiCameraVideoGrid::cameraSelected` 信号没有任何接收方，直接点击视频画面也不会同步选中状态和 IP。
+
+**修复：**
+- `mainwindow.cpp`：`requestSelectDevice` 槽中补充调用 `CameraManager::setSelectedCamera`（触发既有的 `onCameraSelected`），并立即用设备管理器中的设备信息刷新设备名和 IP。
+- `mainwindow.cpp`：`devAliveTimer_` 回调的多相机分支中，补充按当前选中 SN 刷新设备名和 IP，作为兜底，同时覆盖设备 IP 被修改的情况。
+- `mainwindow.cpp`：创建 `videoGrid_` 之后，将 `MultiCameraVideoGrid::cameraSelected` 连接到 `CameraManager::setSelectedCamera`，使点击视频画面与点击列表走同一套选中逻辑。`setSelectedCamera` 对相同 SN 有判重，不会形成信号循环。
+
+**涉及文件：** `mainwindow.cpp`
+**编译结果：** 待 Qt Creator qmake → Rebuild 验证
+**运行验证：** 多相机连接 ≥2 台后：依次点击设备列表中不同 SN，右侧状态面板和顶部状态栏的 IP、SN 应同步变为对应相机；直接点击视频画面选中某路相机，IP 同样应更新；修改某台相机 IP 后，1 秒内界面应显示新 IP。
+**风险点：** 选中切换时会触发 `onCameraSelected` 的 UI 状态刷新（连接状态、FPS），属既有逻辑，无额外开销。
+
+---
+
 ### [2026-11-15] V4.5.7 强制软解码消除 GPU 显存 OOM 崩溃
 **修改目标：** 修复长时间运行后程序崩溃，报错 "An application has requested more GPU memory than is available"（NVIDIA 错误码 6）。
 
@@ -42,6 +143,16 @@
 - 以后打包必须带上上述文件；`E:\ThirdParty\Gstreamer` 本身未改动，从那里重新拷贝会再次漏掉。
 
 ---
+
+## 强制 QC 规则（每次修改完成后必须执行）
+每次新增或修改代码后，必须先做内存/资源泄漏 QC，确认通过后才能向用户汇报“完成”，目的是保证软件长期（≥24h）运行不出现内存泄漏和资源泄漏。QC 范围覆盖本次所有新增和改动的代码，至少检查：
+1. **对象生命周期**：每个 `new` 都有明确的所有者（Qt 父子关系、`deleteLater`、`WA_DeleteOnClose`、智能指针之一）；独立窗口/弹窗/对话框关闭后必须被销毁，不能只 `hide()`。
+2. **悬空与残留引用**：容器、`QHash`/`QSet`/`QList` 中保存的指针或 SN 键，在对象销毁时必须同步移除；跨对象持有的指针优先用 `QPointer`，且要定期清理空项。
+3. **信号槽连接**：lambda 连接必须带上下文对象（随上下文销毁自动断开）；循环创建对象时不得重复 `connect` 累积连接。
+4. **热路径分配**：帧回调、定时器、`paintEvent` 内不得出现每帧堆分配（`new`、`QImage` 新建、`QFont` 构造等），已有缓冲应复用。
+5. **系统资源**：定时器、线程、文件句柄、GStreamer 元素/管线、GPU/GDI 资源，创建与释放必须成对，重复开关多次不得增长。
+6. **反复操作场景**：对新增功能做“反复打开/关闭/切换”的推演（例如独立窗口反复创建和关闭 100 次），确认对象数、内存、句柄不增长。
+7. **记录**：QC 结论（检查了什么、发现并修复了什么、仍存在的风险）写入对应修改记录的“QC”一项；未做 QC 的改动不得标记为完成。
 
 ## 禁止项
 - 禁止重新引入 ColorTuneWorker 或任何色彩调整逻辑（Lab/HSV/RGB 校正、白平衡、CCM、gamma）

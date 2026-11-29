@@ -6,6 +6,8 @@
 #include <QVBoxLayout>
 #include <QInputDialog>
 #include <QCoreApplication>
+#include <QMenu>
+#include <QAction>
 
 // ==================== ClickableLabel ====================
 
@@ -17,6 +19,217 @@ void ClickableLabel::mouseDoubleClickEvent(QMouseEvent* event)
 }
 
 // ==================== VideoWindowWidget ====================
+
+#include <QWindow>
+#include <functional>
+
+namespace {
+// 标题栏按钮：风格同主界面（绿色线条图标，悬停高亮，关闭按钮悬停变红）
+class DetachedTitleButton : public QWidget
+{
+public:
+    enum Kind { Min, Max, Close };
+    DetachedTitleButton(Kind k, QWidget* parent) : QWidget(parent), kind_(k)
+    {
+        setFixedSize(32, 32);
+        setAttribute(Qt::WA_Hover, true);
+    }
+    std::function<void()> onClick;
+
+protected:
+    void enterEvent(QEvent*) override { hover_ = true; update(); }
+    void leaveEvent(QEvent*) override { hover_ = false; pressed_ = false; update(); }
+    // 必须接受按下事件：否则事件冒泡到标题栏触发 startSystemMove，系统移动循环会吞掉释放事件，按钮点击失效
+    void mousePressEvent(QMouseEvent* e) override
+    {
+        if (e->button() == Qt::LeftButton) pressed_ = true;
+        e->accept();
+    }
+    void mouseReleaseEvent(QMouseEvent* e) override
+    {
+        const bool fire = pressed_ && e->button() == Qt::LeftButton && rect().contains(e->pos());
+        pressed_ = false;
+        e->accept();
+        if (fire && onClick) onClick();
+    }
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const bool isClose = (kind_ == Close);
+        const QColor ic = hover_ ? (isClose ? QColor("#ff3040") : QColor("#00ff99")) : QColor("#00cc88");
+        if (hover_) {
+            p.setPen(ic);
+            p.setBrush(isClose ? QColor("#3a0808") : QColor("#0d2a1e"));
+            p.drawRoundedRect(QRectF(0.5, 0.5, width() - 1, height() - 1), 2, 2);
+        }
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(ic, isClose ? 2.0 : 1.5));
+        const QPointF o((width() - 14) / 2.0, (height() - 14) / 2.0);
+        if (kind_ == Min) {
+            p.drawLine(o + QPointF(1, 10), o + QPointF(13, 10));
+        } else if (kind_ == Max) {
+            p.drawRect(QRectF(o.x() + 1, o.y() + 1, 12, 12));
+        } else {
+            p.drawLine(o + QPointF(2, 2), o + QPointF(12, 12));
+            p.drawLine(o + QPointF(12, 2), o + QPointF(2, 12));
+        }
+    }
+
+private:
+    Kind kind_;
+    bool hover_ = false;
+    bool pressed_ = false;
+};
+
+// 标题栏：高 32，底色 #020806，绿色边框与文字，可拖动，双击最大化/还原
+class DetachedTitleBar : public QWidget
+{
+public:
+    explicit DetachedTitleBar(QWidget* parent) : QWidget(parent)
+    {
+        setFixedHeight(32);
+        auto* bMin = new DetachedTitleButton(DetachedTitleButton::Min, this);
+        auto* bMax = new DetachedTitleButton(DetachedTitleButton::Max, this);
+        auto* bClose = new DetachedTitleButton(DetachedTitleButton::Close, this);
+        bMin->onClick = [this]() { window()->showMinimized(); };
+        bMax->onClick = [this]() { toggleMax(); };
+        bClose->onClick = [this]() { window()->close(); };
+        btns_[0] = bMin; btns_[1] = bMax; btns_[2] = bClose;
+    }
+    void setTitle(const QString& t) { title_ = t; update(); }
+
+protected:
+    void resizeEvent(QResizeEvent*) override
+    {
+        btns_[2]->move(width() - 32, 0);
+        btns_[1]->move(width() - 64, 0);
+        btns_[0]->move(width() - 96, 0);
+    }
+    void mousePressEvent(QMouseEvent* e) override
+    {
+        if (e->button() == Qt::LeftButton && window()->windowHandle() && !window()->isMaximized())
+            window()->windowHandle()->startSystemMove();
+    }
+    void mouseDoubleClickEvent(QMouseEvent* e) override
+    {
+        if (e->button() == Qt::LeftButton) toggleMax();
+    }
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        p.fillRect(rect(), QColor("#020806"));
+        p.setPen(QColor("#00cc88"));
+        p.drawRect(rect().adjusted(0, 0, -1, -1));
+        QFont f("Microsoft YaHei UI");
+        f.setPixelSize(12);
+        p.setFont(f);
+        p.drawText(QRect(10, 0, width() - 110, height()), Qt::AlignVCenter | Qt::AlignLeft, title_);
+    }
+
+private:
+    void toggleMax()
+    {
+        QWidget* w = window();
+        if (w->isMaximized()) w->showNormal(); else w->showMaximized();
+    }
+    QString title_;
+    DetachedTitleButton* btns_[3] = {nullptr, nullptr, nullptr};
+};
+
+// 独立显示窗口：无边框 + 自绘标题栏（风格同主界面），视图铺满，滚轮缩放由 ZoomPanImageView 提供
+class DetachedCameraWindow : public QWidget
+{
+public:
+    explicit DetachedCameraWindow(QWidget* parent)
+        : QWidget(parent, Qt::Window | Qt::FramelessWindowHint)
+    {
+        setMouseTracking(true);
+        setMinimumSize(320, 200);
+        bar_ = new DetachedTitleBar(this);
+        // 标题栏显式使用普通箭头；否则会继承窗口边缘热区残留的缩放/拖动光标
+        bar_->setCursor(Qt::ArrowCursor);
+        view_ = new ZoomPanImageView(this);
+        // 鼠标从边缘热区进入标题栏/视频区时，窗口收不到移动事件，需在 Enter 时清除残留光标
+        bar_->installEventFilter(this);
+        view_->installEventFilter(this);
+        view_->setZoomRange(1.0, 5.0);
+        // 独立窗口与主 UI 使用相同的显示裁剪：左右各裁 290（1920 -> 1340 宽），不裁上下（仅影响显示，不影响录像/截图）
+        view_->setDisplayCrop(290, 290);
+        connect(this, &QWidget::windowTitleChanged, this, [this](const QString& t) { bar_->setTitle(t); });
+    }
+    ZoomPanImageView* view() const { return view_; }
+
+protected:
+    // Esc 关闭独立窗口
+    void keyPressEvent(QKeyEvent* e) override
+    {
+        if (e->key() == Qt::Key_Escape) {
+            close();
+            return;
+        }
+        QWidget::keyPressEvent(e);
+    }
+
+    void resizeEvent(QResizeEvent* e) override
+    {
+        QWidget::resizeEvent(e);
+        const int m = isMaximized() ? 0 : kEdge;
+        bar_->setGeometry(m, m, width() - 2 * m, 32);
+        view_->setGeometry(m, m + 32, width() - 2 * m, height() - 2 * m - 32);
+    }
+
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        p.fillRect(rect(), QColor("#020806"));
+        p.setPen(QColor("#00cc88"));
+        p.drawRect(rect().adjusted(0, 0, -1, -1));
+    }
+
+    // 无边框窗口的边缘/四角缩放（交给系统处理）
+    void mouseMoveEvent(QMouseEvent* e) override
+    {
+        const Qt::Edges ed = edgesAt(e->pos());
+        if (ed == (Qt::LeftEdge | Qt::TopEdge) || ed == (Qt::RightEdge | Qt::BottomEdge)) setCursor(Qt::SizeFDiagCursor);
+        else if (ed == (Qt::RightEdge | Qt::TopEdge) || ed == (Qt::LeftEdge | Qt::BottomEdge)) setCursor(Qt::SizeBDiagCursor);
+        else if (ed & (Qt::LeftEdge | Qt::RightEdge)) setCursor(Qt::SizeHorCursor);
+        else if (ed & (Qt::TopEdge | Qt::BottomEdge)) setCursor(Qt::SizeVerCursor);
+        else unsetCursor();
+        QWidget::mouseMoveEvent(e);
+    }
+    void mousePressEvent(QMouseEvent* e) override
+    {
+        if (e->button() == Qt::LeftButton && windowHandle()) {
+            const Qt::Edges ed = edgesAt(e->pos());
+            if (ed) { windowHandle()->startSystemResize(ed); return; }
+        }
+        QWidget::mousePressEvent(e);
+    }
+    void leaveEvent(QEvent* e) override { unsetCursor(); QWidget::leaveEvent(e); }
+
+    bool eventFilter(QObject* obj, QEvent* e) override
+    {
+        if ((obj == bar_ || obj == view_) && e->type() == QEvent::Enter) unsetCursor();
+        return QWidget::eventFilter(obj, e);
+    }
+
+private:
+    static constexpr int kEdge = 5;
+    Qt::Edges edgesAt(const QPoint& pos) const
+    {
+        Qt::Edges ed;
+        if (isMaximized()) return ed;
+        if (pos.x() < kEdge) ed |= Qt::LeftEdge;
+        if (pos.x() >= width() - kEdge) ed |= Qt::RightEdge;
+        if (pos.y() < kEdge) ed |= Qt::TopEdge;
+        if (pos.y() >= height() - kEdge) ed |= Qt::BottomEdge;
+        return ed;
+    }
+    DetachedTitleBar* bar_ = nullptr;
+    ZoomPanImageView* view_ = nullptr;
+};
+} // namespace
 
 VideoWindowWidget::VideoWindowWidget(CameraView* cameraView, QWidget* parent)
     : QWidget(parent)
@@ -40,11 +253,71 @@ VideoWindowWidget::VideoWindowWidget(CameraView* cameraView, QWidget* parent)
 
     // 不创建 infoLabel_ - CameraView 内部的 applyOverlayInto() 会绘制叠加信息
     // 不创建 fullscreenBtn_ - HudWindow级别已有全屏按钮
+
+    // 选中提示条：绿色背景 + 橙色文字，默认隐藏，鼠标事件穿透不影响点击/拖动
+    // 挂在视频视图上，浮在画面之上（左下角），大小只包住文字
+    QWidget* tipParent = videoView ? static_cast<QWidget*>(videoView) : static_cast<QWidget*>(this);
+    selectedTip_ = new QLabel(tr("当前选中相机"), tipParent);
+    selectedTip_->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    selectedTip_->setStyleSheet(
+        "QLabel { background-color: #0a8f4e; color: #ff9800;"
+        " font-size: 12px; font-weight: bold; padding: 2px 8px; }");
+    selectedTip_->adjustSize();
+    selectedTip_->hide();
 }
 
 void VideoWindowWidget::updateInfo()
 {
     // 不再需要更新 infoLabel_，CameraView 内部会绘制叠加信息
+}
+
+void VideoWindowWidget::raiseSelectedTip()
+{
+    layoutSelectedTip();
+}
+
+void VideoWindowWidget::layoutSelectedTip()
+{
+    if (!selectedTip_) return;
+    QWidget* p = selectedTip_->parentWidget();
+    if (!p) return;
+    selectedTip_->adjustSize();
+    // 左下角，留 6px 边距
+    selectedTip_->move(6, p->height() - selectedTip_->height() - 6);
+    if (selected_) selectedTip_->raise();
+}
+
+void VideoWindowWidget::openDetachedWindow()
+{
+    if (!cameraView_) return;
+
+    // 已有独立窗口则直接置前，避免重复创建
+    if (detachedWin_) {
+        detachedWin_->show();
+        detachedWin_->raise();
+        detachedWin_->activateWindow();
+        return;
+    }
+
+    auto* win = new DetachedCameraWindow(window());
+    win->setAttribute(Qt::WA_DeleteOnClose, true);
+    win->setWindowTitle(tr("相机 %1").arg(cameraView_->sn()));
+    win->resize(960, 540);
+
+    // 相机移除时一并关闭独立窗口。
+    // 不能连 CameraView::destroyed：~CameraView 开头会 disconnect(this, nullptr...) 断开全部连接。
+    // 改连本窗口包装器的 destroyed：removeCameraWindow 必然 deleteLater 它，连接不会被断开。
+    connect(this, &QObject::destroyed, win, &QWidget::close);
+
+    cameraView_->addExtraView(win->view());
+    // 独立窗口关闭销毁时立即清理 extraViews_ 空项（QPointer 在 destroyed 发出前已置空）。
+    // 以 cameraView_ 为上下文对象，相机销毁时连接自动断开；QPointer 防止相机已不存在。
+    QPointer<CameraView> cv(cameraView_);
+    connect(win->view(), &QObject::destroyed, cameraView_, [cv]() {
+        if (cv) cv->purgeExtraViews();
+    });
+    detachedWin_ = win;
+    win->show();
 }
 
 void VideoWindowWidget::setSelected(bool selected)
@@ -53,6 +326,16 @@ void VideoWindowWidget::setSelected(bool selected)
         return;
     }
     selected_ = selected;
+
+    // 选中时在画面下方显示提示条，取消选中时隐藏
+    if (selectedTip_) {
+        if (selected_) {
+            selectedTip_->show();
+            layoutSelectedTip();
+        } else {
+            selectedTip_->hide();
+        }
+    }
     update();
 }
 
@@ -121,6 +404,30 @@ bool VideoWindowWidget::eventFilter(QObject* obj, QEvent* event)
 {
     // 处理 ZoomPanImageView 上的鼠标事件
     if (obj == cameraView_->view()) {
+        // 视频视图尺寸变化时，提示条跟随贴回左下角
+        if (event->type() == QEvent::Resize) {
+            layoutSelectedTip();
+        }
+        // 右键：弹出菜单，可创建该相机的独立显示窗口
+        if (event->type() == QEvent::MouseButtonPress) {
+            QMouseEvent* me = static_cast<QMouseEvent*>(event);
+            if (me->button() == Qt::RightButton) {
+                // 菜单不设父对象：exec 期间相机可能被移除导致本控件销毁，栈对象+父对象会重复释放
+                QPointer<VideoWindowWidget> guard(this);
+                QMenu menu;
+                // 菜单风格同主界面：深色底、绿色文字、悬停高亮
+                menu.setStyleSheet(
+                    "QMenu { background-color: #020806; border: 1px solid #00cc88; padding: 2px; }"
+                    "QMenu::item { color: #00cc88; padding: 6px 24px; background: transparent; }"
+                    "QMenu::item:selected { background-color: #0d2a1e; color: #00ff99; }");
+                QAction* actDetach = menu.addAction(tr("创建单独显示窗口"));
+                QAction* chosen = menu.exec(me->globalPos());
+                if (guard && chosen == actDetach) {
+                    openDetachedWindow();
+                }
+                return true;
+            }
+        }
         // 双击事件用于编辑文字
         if (event->type() == QEvent::MouseButtonDblClick) {
             QMouseEvent* mouseEvent = static_cast<QMouseEvent*>(event);
@@ -336,38 +643,8 @@ bool VideoWindowWidget::eventFilter(QObject* obj, QEvent* event)
 
 void VideoWindowWidget::paintEvent(QPaintEvent* event)
 {
+    // 选中提示已改由子控件 selectedTip_ 显示（画面下方，绿底橙字），这里不再绘制
     QWidget::paintEvent(event);
-
-    // 显示选中状态文字
-    if (selected_) {
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-
-        // 设置文字样式
-        QFont font("Microsoft YaHei UI", 16, QFont::Bold);
-        p.setFont(font);
-
-        // 设置文字颜色和描边
-        QPen pen(QColor(0, 255, 153));  // 绿色文字
-        pen.setWidth(2);
-        p.setPen(pen);
-
-        // 在中心位置显示文字
-        QString text = tr("当前选中相机");
-        QFontMetrics fm(font);
-        QRect textRect = fm.boundingRect(text);
-
-        // 计算文字位置（居中上方）
-        int x = (width() - textRect.width()) / 2;
-        int y = 40;
-
-        // 绘制文字背景（半透明黑色）
-        QRect bgRect(x - 10, y - textRect.height() - 5, textRect.width() + 20, textRect.height() + 10);
-        p.fillRect(bgRect, QColor(0, 0, 0, 180));
-
-        // 绘制文字
-        p.drawText(x, y, text);
-    }
 }
 
 void VideoWindowWidget::resizeEvent(QResizeEvent* event)
@@ -381,6 +658,7 @@ void VideoWindowWidget::resizeEvent(QResizeEvent* event)
     if (fullscreenBtn_) {
         fullscreenBtn_->move(width() - fullscreenBtn_->width() - 8, 8);
     }
+    layoutSelectedTip();
 }
 
 void VideoWindowWidget::changeEvent(QEvent* event)
@@ -388,6 +666,11 @@ void VideoWindowWidget::changeEvent(QEvent* event)
     QWidget::changeEvent(event);
 
     // 语言切换时，如果文字未被用户修改过（仍为默认值），则更新为新语言的翻译
+    // 语言切换时刷新提示条文字
+    if (event->type() == QEvent::LanguageChange && selectedTip_) {
+        selectedTip_->setText(tr("当前选中相机"));
+    }
+
     if (event->type() == QEvent::LanguageChange && isDefaultOverlayText_) {
         overlayText_ = tr("双击改动文字信息");
         if (cameraView_) {
@@ -555,8 +838,9 @@ void MultiCameraVideoGrid::applyCurrentLayout()
                 videoView->setGeometry(0, 0, layout.geometry.width(), layout.geometry.height());
             }
 
-            // 更新信息
+            // 更新信息（同时保证选中提示条始终在视频视图之上）
             window->updateInfo();
+            window->raiseSelectedTip();
         }
     }
 }

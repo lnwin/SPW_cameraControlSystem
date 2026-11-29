@@ -28,6 +28,18 @@ public:
 
     // 显示裁剪（仅影响显示，不影响录像）
     void setDisplayCrop(int left, int right) { cropLeft_ = left; cropRight_ = right; updateGeometry(); update(); }
+    // 居中裁剪：从画面中心取 w*h 区域显示（仅影响显示）；w/h 任一 <=0 则关闭，回到左右裁剪模式
+    void setDisplayCenterCrop(int w, int h) { cropW_ = w; cropH_ = h; clampPan(); updateGeometry(); update(); }
+    // 当前显示使用的源图区域
+    QRectF srcRectF() const
+    {
+        if (cropW_ > 0 && cropH_ > 0) {
+            const int w = qMin(cropW_, img_.width());
+            const int h = qMin(cropH_, img_.height());
+            return QRectF((img_.width() - w) / 2, (img_.height() - h) / 2, w, h);
+        }
+        return QRectF(cropLeft_, 0, img_.width() - cropLeft_ - cropRight_, img_.height());
+    }
     void setCrosshairEnabled(bool en) { crosshairEnabled_ = en; update(); }
 
     void setImage(const QImage& img)
@@ -69,8 +81,8 @@ protected:
     int  heightForWidth(int w) const override
     {
         if (img_.isNull() || img_.width() == 0) return w;
-        const int cropW = img_.width() - cropLeft_ - cropRight_;
-        return (int)std::round((double)w * img_.height() / cropW);
+        const QRectF sr = srcRectF();
+        return (int)std::round((double)w * sr.height() / sr.width());
     }
 
     void paintEvent(QPaintEvent*) override
@@ -82,8 +94,8 @@ protected:
         if (img_.isNull()) return;
 
         const QSizeF vw = size();
-        const int cropW = img_.width() - cropLeft_ - cropRight_;
-        const QSizeF iw(cropW, img_.height());
+        const QRectF sr = srcRectF();
+        const QSizeF iw(sr.width(), sr.height());
 
         const double sFit = qMin(vw.width()/iw.width(), vw.height()/iw.height());
         const double s    = sFit * zoom_;
@@ -93,7 +105,7 @@ protected:
                                   (vw.height()-drawSize.height())*0.5);
 
         const QPointF topLeft = baseTopLeft + pan_;
-        const QRectF srcRect(cropLeft_, 0, cropW, img_.height());
+        const QRectF srcRect = sr;
         p.drawImage(QRectF(topLeft, drawSize), img_, srcRect);
 
         // 十字准线 — 仅在屏幕绘制，不影响录像/截图数据
@@ -185,7 +197,7 @@ private:
         if (img_.isNull()) return;
 
         const QSizeF vw = size();
-        const QSizeF iw(img_.width() - cropLeft_ - cropRight_, img_.height());
+        const QSizeF iw = srcRectF().size();
 
         const double sFit = qMin(vw.width()/iw.width(), vw.height()/iw.height());
         const double s    = sFit * zoom_;
@@ -214,7 +226,7 @@ private:
         if (qFuzzyCompare(newZoom, oldZoom)) return;
 
         const QSizeF vw = size();
-        const QSizeF iw(img_.width() - cropLeft_ - cropRight_, img_.height());
+        const QSizeF iw = srcRectF().size();
 
         const double sFit = qMin(vw.width()/iw.width(), vw.height()/iw.height());
 
@@ -259,5 +271,7 @@ private:
 
     int     cropLeft_  = 0;
     int     cropRight_ = 0;
+    int     cropW_ = 0;   // 居中裁剪宽（0 = 未启用）
+    int     cropH_ = 0;   // 居中裁剪高（0 = 未启用）
     bool    crosshairEnabled_ = false;
 };

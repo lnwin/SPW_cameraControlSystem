@@ -8,6 +8,7 @@
 #include <QVBoxLayout>
 #include <QMouseEvent>
 #include <QDebug>
+#include <QPointer>
 #include "cameraview.h"
 #include "multicameralayoutmanager.h"
 
@@ -41,6 +42,9 @@ public:
 
     void updateInfo();
 
+    // 选中时把提示条重新贴底并提到最上层
+    void raiseSelectedTip();
+
     // 设置/获取叠加文字
     void setOverlayText(const QString& text);
     QString overlayText() const { return overlayText_; }
@@ -72,6 +76,12 @@ private:
     // 信息叠加层
     QLabel* infoLabel_ = nullptr;
     QPushButton* fullscreenBtn_ = nullptr;
+
+    // 选中提示条：显示在画面下方，绿底橙字，仅选中时可见
+    QPointer<QLabel> selectedTip_;
+    void layoutSelectedTip();
+    void openDetachedWindow();
+    QPointer<QWidget> detachedWin_;
 };
 
 // 多相机视频网格容器

@@ -164,6 +164,9 @@
 </context>
 <context>
     <name>VideoWindowWidget</name>
+    <message><source>当前选中相机</source><translation>Selected camera</translation></message>
+    <message><source>创建单独显示窗口</source><translation>Open in separate window</translation></message>
+    <message><source>相机 %1</source><translation>Camera %1</translation></message>
     <message><source>双击改动文字信息</source><translation>Double-click to edit text</translation></message>
     <message><source>编辑顶部文字</source><translation>Edit Top Text</translation></message>
     <message><source>顶部叠加文字：</source><translation>Top overlay text:</translation></message>

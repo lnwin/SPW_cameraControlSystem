@@ -164,6 +164,9 @@
 </context>
 <context>
     <name>VideoWindowWidget</name>
+    <message><source>当前选中相机</source><translation>현재 선택된 카메라</translation></message>
+    <message><source>创建单独显示窗口</source><translation>별도 창으로 열기</translation></message>
+    <message><source>相机 %1</source><translation>카메라 %1</translation></message>
     <message><source>双击改动文字信息</source><translation>텍스트 수정하려면 더블클릭하세요</translation></message>
     <message><source>编辑顶部文字</source><translation>상단 텍스트 편집</translation></message>
     <message><source>顶部叠加文字：</source><translation>상단 오버레이 텍스트:</translation></message>

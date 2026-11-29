@@ -145,6 +145,9 @@ MainWindow::MainWindow(QWidget* parent)
     videoGrid_ = new MultiCameraVideoGrid(this);
     videoGrid_->setLayoutManager(layoutMgr_);
 
+    // 点击视频画面选中相机：同步到 CameraManager，触发 onCameraSelected 刷新 IP/状态
+    connect(videoGrid_, &MultiCameraVideoGrid::cameraSelected, cameraMgr_, &CameraManager::setSelectedCamera);
+
     // 连接相机管理器信号
     connect(cameraMgr_, &CameraManager::cameraAdded, this, [this](const QString& sn){
         qInfo() << "[MultiCam] Camera added:" << sn;
@@ -875,6 +878,15 @@ void MainWindow::bindUiController(UiController* ctrl)
         if (viewer_ && curSelectedSn_ != sn) doStopViewer();
         curSelectedSn_ = sn;
         offlinePopupShown_.remove(sn);
+        // 多相机模式：同步 CameraManager 选中状态（触发 onCameraSelected），并立即刷新设备名/IP
+        if (cameraMgr_) cameraMgr_->setSelectedCamera(sn);
+        if (uiCtrl_ && mgr_) {
+            DeviceInfo dev;
+            if (mgr_->getDevice(sn, dev)) {
+                uiCtrl_->setDeviceName(sn);
+                uiCtrl_->setDeviceIp(dev.ip.toString());
+            }
+        }
     });
     connect(ctrl, &UiController::requestOpenFolder, this, [this](){
         QDesktopServices::openUrl(QUrl::fromLocalFile("D:/SP_camera_record"));
@@ -1002,6 +1014,15 @@ void MainWindow::bindUiController(UiController* ctrl)
             QList<QString> allSns = cameraMgr_->allCameraSns();
             ctrl->setDeviceList(allSns);
             ctrl->setSelectedSn(curSelectedSn_);
+
+            // 刷新选中相机的设备名/IP（多相机分支此前不更新，导致切换后 IP 不变）
+            if (!curSelectedSn_.isEmpty() && mgr_) {
+                DeviceInfo selDev;
+                if (mgr_->getDevice(curSelectedSn_, selDev)) {
+                    ctrl->setDeviceName(curSelectedSn_);
+                    ctrl->setDeviceIp(selDev.ip.toString());
+                }
+            }
 
             // 更新当前选中相机的连接状态和 FPS
             if (!curSelectedSn_.isEmpty()) {

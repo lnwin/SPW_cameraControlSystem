@@ -299,14 +299,19 @@ void CameraView::onPullFrame()
             emit fpsUpdated(lastFps_);
         }
 
+        // 清理已销毁的额外视图（独立窗口关闭后 QPointer 变空），避免列表长期累积
+        if (!extraViews_.isEmpty()) extraViews_.removeAll(QPointer<ZoomPanImageView>());
+
         // 显示
         if (view_ && overlayEnabled_) {
             QImage& disp = overlayDispBuf_[overlayDispIdx_];
             overlayDispIdx_ = (overlayDispIdx_ + 1) % 3;
             applyOverlayInto(disp, *img, overlayTopText_);
             view_->setImage(disp);
+            for (const QPointer<ZoomPanImageView>& ev : extraViews_) if (ev) ev->setImage(disp);
         } else if (view_) {
             view_->setImage(*img);
+            for (const QPointer<ZoomPanImageView>& ev : extraViews_) if (ev) ev->setImage(*img);
         }
 
         // 录像
