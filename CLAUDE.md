@@ -6,6 +6,23 @@
 
 ---
 
+### [2026-11-29] SMD 版本：logo、公司名称、exe 图标换为 SMD
+**修改目标：** 当前程序的 logo、标题栏公司名称、exe 图标全部换为 SMD，并将版本号由 V4.5.9 升级为 V4.5.10。
+
+**修改：**
+- `release/icons/current/Slogo.png`：内容替换为 SMD logo（由 `release/icons/smd.png` 裁掉透明边后得到，1436×919）；标题栏 logo、窗口图标、`mainwindow.ui` 均引用该文件，随之生效。
+- `qml/Main.qml`：标题栏 logo 宽高比由 547/379 改为 1436/919，避免变形；公司名称文字由“舟山渊视科技有限公司”改为“SMD”，版本号升级为 V4.5.10（全工程仅此一处显示版本号）。
+- `SPW_cameraControlSystem.pro`：`RC_ICONS` 改为工程根目录的 `SMD.ico`；`SPW_cameraControlSystem_resource.rc` 路径同步。
+- 新增 `SMD.ico`（复制自 `release/icons/current/Slogo.ico`，原因：`release/` 被 `.gitignore` 忽略，放根目录才能随仓库提交）。
+
+**涉及文件：** `qml/Main.qml`、`SPW_cameraControlSystem.pro`、`SPW_cameraControlSystem_resource.rc`、`SMD.ico`（新增）、`release/icons/current/Slogo.png`（此前已被 git 跟踪，改动随提交进入仓库）
+**编译结果：** 待 Qt Creator qmake → Rebuild 验证
+**运行验证：** 标题栏应显示 SMD logo 和“SMD  V4.5.9”，比例正常；exe 与任务栏图标为 SMD；若仍显示旧图标，为 Windows 图标缓存。
+**QC：** 仅资源与静态文本改动，无新增对象、连接、定时器或运行时资源；logo 图片约 670KB，加载一次，无每帧开销。
+**风险点：** `Slogo.png` 虽在 `release/` 目录下，但此前已被 git 跟踪，改动会随提交进入仓库；公司名称暂用“SMD”，如需全称请提供；翻译文件中无该公司名条目，无需同步。
+
+---
+
 ### [2026-11-29] exe 图标改为渊视科技 YS.ico
 **修改目标：** exe 文件图标改为渊视科技的绿色 V 标（YS.ico）。logo 和公司名称在主界面标题栏中本来就是渊视（`Slogo.png` 为绿色 V 标，标题栏文字为“舟山渊视科技有限公司”），窗口图标同样使用 `Slogo.png`，无需修改。
 

@@ -4,7 +4,7 @@ QMAKE_CFLAGS += -utf-8
 QMAKE_CXXFLAGS += -utf-8
 
 win32 {
-    RC_ICONS = $$PWD/YS.ico
+    RC_ICONS = $$PWD/SMD.ico
 }
 
 SOURCES += \
