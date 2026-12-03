@@ -70,7 +70,7 @@ HudWindow::HudWindow(UiController* ctrl, const QString& greenLogoPath, const QSt
     rootContext()->setContextProperty("appIconDir", appIconDir);
     setSource(QUrl("qrc:/qml/Main.qml"));
     setResizeMode(QQuickWidget::SizeRootObjectToView);
-    setWindowTitle("SPW 工业相机控制系统 - HUD");
+    setWindowTitle(tr("SPW 工业相机控制系统 - HUD"));
     resize(1280, 800);
 
     for (const QQmlError& e : errors())
@@ -208,6 +208,16 @@ void HudWindow::updateFullscreenButtonUi()
     if (!fsBtn_) return;
     fsBtn_->setIcon(makeFsIcon(!videoFullscreen_));
     fsBtn_->setToolTip(videoFullscreen_ ? tr("恢复布局 (Esc)") : tr("全屏显示"));
+}
+
+void HudWindow::changeEvent(QEvent* e)
+{
+    QQuickWidget::changeEvent(e);
+    // 语言切换时刷新 C++ 侧文字：窗口标题与全屏按钮提示
+    if (e->type() == QEvent::LanguageChange) {
+        setWindowTitle(tr("SPW 工业相机控制系统 - HUD"));
+        updateFullscreenButtonUi();
+    }
 }
 
 void HudWindow::layoutFullscreenButton()

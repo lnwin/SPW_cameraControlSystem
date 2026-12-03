@@ -12,6 +12,8 @@ static QString triggerText(bool hardware) {
 UiController::UiController(QObject* parent) : QObject(parent)
 {
     triggerStatusMsg_ = triggerText(false);
+    // 默认占位文字按当前界面语言初始化，避免英文启动时仍显示中文“未连接”
+    deviceName_ = tr("未连接");
 
     auto* timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, &UiController::tickTime);
@@ -104,6 +106,15 @@ void UiController::retranslateTriggerStatus()
     triggerStatusMsg_ = triggerText(stableTriggerMode_ == 1);
     qInfo().noquote() << "[LANG] triggerStatusMsg =" << triggerStatusMsg_;
     emit triggerStatusMsgChanged();
+
+    // 设备名仍是默认占位文字时，随语言切换刷新
+    if (deviceNameIsDefault_) {
+        const QString fresh = tr("未连接");
+        if (deviceName_ != fresh) {
+            deviceName_ = fresh;
+            emit deviceNameChanged();
+        }
+    }
 }
 
 void UiController::handleTriggerTimeout()

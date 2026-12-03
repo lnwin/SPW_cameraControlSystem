@@ -43,6 +43,7 @@
 <context>
     <name>ThemedMessageDialog</name>
     <message><source>确定</source><translation>OK</translation></message>
+    <message><source>取消</source><translation>Cancel</translation></message>
 </context>
 <context>
     <name>SettingsController</name>
@@ -177,5 +178,62 @@
     <name>VideoRecorder</name>
     <message><source>视频根目录未设置</source><translation>Video root directory not set</translation></message>
     <message><source>视频录制初始化失败（编码器打开失败，请检查路径/磁盘/H264支持）</source><translation>Recording init failed (encoder open failed — check path, disk space, and H264 support)</translation></message>
+</context>
+<context>
+    <name>MainWindow</name>
+    <message><source>警告：录像磁盘 %1 剩余空间不足 1GB（当前剩余：%2 MB），可能导致录像失败。&#10;&#10;是否继续录像？</source><translation>Warning: free space on recording disk %1 is below 1 GB (remaining: %2 MB). Recording may fail.&#10;&#10;Continue recording?</translation></message>
+    <message><source>磁盘空间不足</source><translation>Low Disk Space</translation></message>
+    <message><source>没有相机正在拉流，无法截图。</source><translation>No camera is streaming. Cannot take a snapshot.</translation></message>
+    <message><source>没有相机正在拉流，无法开始录像。</source><translation>No camera is streaming. Cannot start recording.</translation></message>
+    <message><source>设备刚上线，RTSP 服务尚未就绪，请稍候约 3 秒后再开启。</source><translation>Device just came online and the RTSP service is not ready yet. Please wait about 3 seconds and try again.</translation></message>
+    <message><source>连接相机失败：%1&#10;请检查相机网络、GStreamer 运行库和发布包完整性。</source><translation>Failed to connect to camera: %1&#10;Please check the camera network, GStreamer runtime and package integrity.</translation></message>
+    <message><source>连接相机时发生未知异常，请检查发布包完整性并查看 logs/runtime.log。</source><translation>Unknown error while connecting to camera. Please check package integrity and logs/runtime.log.</translation></message>
+    <message><source>截图保存：共 %1 个相机</source><translation>Snapshots saved: %1 camera(s)</translation></message>
+    <message><source>开始录像：共 %1 个相机</source><translation>Recording started: %1 camera(s)</translation></message>
+    <message><source>停止录像：共 %1 个相机</source><translation>Recording stopped: %1 camera(s)</translation></message>
+    <message><source>没有相机准备好录像。</source><translation>No camera is ready for recording.</translation></message>
+    <message><source>设备已接受 IP 修改请求，正在切换网络...</source><translation>Device accepted the IP change request. Switching network...</translation></message>
+    <message><source>设备 [%1] IP 修改成功：%2</source><translation>Device [%1] IP changed successfully: %2</translation></message>
+    <message><source>设备 [%1] IP 修改失败（下位机返回 failed）。</source><translation>Device [%1] IP change failed (device returned failed).</translation></message>
+    <message><source>设备 [%1] 已接受 IP 修改，但使用新 IP [%2] 重连超时，请检查网线或网段配置。</source><translation>Device [%1] accepted the IP change, but reconnecting with the new IP [%2] timed out. Please check the cable or subnet configuration.</translation></message>
+    <message><source>当前相机不具备硬件触发功能，已退回软件触发。</source><translation>This camera does not support hardware trigger. Reverted to software trigger.</translation></message>
+</context>
+<context>
+    <name>CameraManager</name>
+    <message><source>警告：相机 [%1] 的 IP 地址 %2 与本机 IP (%3) 不在同一网段，可能无法正常通信。请检查网络配置。</source><translation>Warning: camera [%1] IP address %2 is not in the same subnet as this PC (%3). Communication may fail. Please check the network configuration.</translation></message>
+    <message><source>未知</source><translation>Unknown</translation></message>
+    <message><source>[网段警告] %1</source><translation>[Subnet Warning] %1</translation></message>
+    <message><source>设备 [%1] 已离线，已从列表中移除</source><translation>Device [%1] went offline and was removed from the list</translation></message>
+</context>
+<context>
+    <name>VideoRecorder</name>
+    <message><source>单帧保存失败：截图根目录未设置</source><translation>Failed to save frame: snapshot root directory not set</translation></message>
+    <message><source>单帧保存失败：生成文件路径失败</source><translation>Failed to save frame: could not generate file path</translation></message>
+    <message><source>单帧保存失败：%1</source><translation>Failed to save frame: %1</translation></message>
+    <message><source>录像已保存到：%1</source><translation>Recording saved to: %1</translation></message>
+    <message><source>新段录制初始化失败</source><translation>Failed to initialize new segment</translation></message>
+    <message><source>视频编码失败</source><translation>Video encoding failed</translation></message>
+    <message><source>当前已在录制中</source><translation>Already recording</translation></message>
+    <message><source>AVI 容器兼容性较差，已自动切换为 MP4</source><translation>AVI has poor compatibility. Automatically switched to MP4</translation></message>
+</context>
+<context>
+    <name>HudWindow</name>
+    <message><source>SPW 工业相机控制系统 - HUD</source><translation>SPW Industrial Camera System - HUD</translation></message>
+</context>
+<context>
+    <name>MessageDialog</name>
+    <message><source>确定</source><translation>OK</translation></message>
+    <message><source>取消</source><translation>Cancel</translation></message>
+</context>
+<context>
+    <name>RecordStatusPanel</name>
+    <message><source>录像状态</source><translation>Recording Status</translation></message>
+    <message><source>状态</source><translation>Status</translation></message>
+    <message><source>录像中</source><translation>Recording</translation></message>
+    <message><source>已停止</source><translation>Stopped</translation></message>
+    <message><source>当前文件</source><translation>Current File</translation></message>
+    <message><source>分段编号</source><translation>Segment No.</translation></message>
+    <message><source>分段时长</source><translation>Seg. Duration</translation></message>
+    <message><source>总时长</source><translation>Total Duration</translation></message>
 </context>
 </TS>

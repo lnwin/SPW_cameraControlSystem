@@ -49,7 +49,8 @@ RESOURCES += icons.qrc qml.qrc
 TRANSLATIONS += \
     translations/app_zh_CN.ts \
     translations/app_en_US.ts \
-    translations/app_ko_KR.ts
+    translations/app_ko_KR.ts \
+    translations/app_nl_NL.ts
 
 # lupdate 扫描 QML 文件
 DISTFILES += \

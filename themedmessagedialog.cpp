@@ -20,7 +20,8 @@ static const char* kStyle =
 
 ThemedMessageDialog::ThemedMessageDialog(QWidget* parent,
                                          const QString& title,
-                                         const QString& message)
+                                         const QString& message,
+                                         bool withCancel)
     : QDialog(parent, Qt::FramelessWindowHint | Qt::Dialog)
 {
     setStyleSheet(kStyle);
@@ -45,6 +46,11 @@ ThemedMessageDialog::ThemedMessageDialog(QWidget* parent,
 
     auto* btnRow = new QHBoxLayout;
     btnRow->addStretch();
+    if (withCancel) {
+        cancelBtn_ = new QPushButton(tr("取消"), this);
+        connect(cancelBtn_, &QPushButton::clicked, this, &QDialog::reject);
+        btnRow->addWidget(cancelBtn_);
+    }
     okBtn_ = new QPushButton(tr("确定"), this);
     connect(okBtn_, &QPushButton::clicked, this, &QDialog::accept);
     btnRow->addWidget(okBtn_);
@@ -55,8 +61,10 @@ ThemedMessageDialog::ThemedMessageDialog(QWidget* parent,
 
 void ThemedMessageDialog::changeEvent(QEvent* e)
 {
-    if (e->type() == QEvent::LanguageChange)
+    if (e->type() == QEvent::LanguageChange) {
         okBtn_->setText(tr("确定"));
+        if (cancelBtn_) cancelBtn_->setText(tr("取消"));
+    }
     QDialog::changeEvent(e);
 }
 
@@ -70,6 +78,12 @@ void ThemedMessageDialog::information(QWidget* parent, const QString& title, con
 {
     ThemedMessageDialog dlg(parent, title, msg);
     dlg.exec();
+}
+
+bool ThemedMessageDialog::question(QWidget* parent, const QString& title, const QString& msg)
+{
+    ThemedMessageDialog dlg(parent, title, msg, true);
+    return dlg.exec() == QDialog::Accepted;
 }
 
 ThemedMessageDialog* ThemedMessageDialog::openNonModal(QWidget* parent,

@@ -629,3 +629,99 @@ constexpr int CAMERA_FPS = 25;
 - 用GPU-Z监控"Memory Controller Load"，若长时间>80%说明显存带宽瓶颈，需优化帧传输路径
 
 ---
+
+### [2026-12-03] V4.5.10 UI 多语言完整性修复（中/英/韩/荷四语言）
+**修改目标：** 彻查主 UI、信息栏、弹窗在切换语言后仍显示原语言（多为中文）的部分，四个语言全覆盖。
+
+**根因（均经源码扫描 + lupdate/lrelease 校验）：**
+1. 荷兰语未接入：`.pro` 的 `TRANSLATIONS` 缺 `app_nl_NL.ts`，设置页也没有荷兰语按钮，切到 nl 时所有文字回落中文。
+2. 大量 `tr()` 字符串在四个 `.ts` 中缺条目：磁盘空间不足弹窗、没有相机拉流/无法截图/录像、设备刚上线 RTSP 未就绪、连接相机失败、多相机截图/开始/停止录像统计、IP 修改各阶段提示等；`MessageDialog`、`RecordStatusPanel` 在四个 `.ts` 中没有对应 context，非中文下确定/取消与录像状态面板不翻译。
+3. 信息栏硬编码中文未走 `tr()`：`videorecorder.cpp` 9 处 `[VideoRecorder] …`、`cameramanager.cpp` 的 `[网段警告]` 与"设备已离线"、`hudwindow.cpp` 窗口标题。
+4. C++ 侧文字只在赋值时翻译一次，切换语言后不刷新：`UiController` 设备名默认"未连接"、全屏按钮提示、独立显示窗口标题。
+5. 初始语言不一致：`SettingsController::load()` 从 QSettings 读默认 `zh_CN`，而实际启动语言为 `en_US`，设置页高亮与真实语言不符。
+
+**修改：**
+- `SPW_cameraControlSystem.pro`：`TRANSLATIONS` 增加 `translations/app_nl_NL.ts`。
+- `qml/Settings.qml`：语言按钮增加 `Nederlands / nl_NL`。
+- `videorecorder.cpp`：9 处中文日志改为 `QStringLiteral("[VideoRecorder] ") + tr(...)`，前缀保持不译。
+- `cameramanager.cpp`：`[网段警告] %1`、"设备 [%1] 已离线，已从列表中移除" 改用 `tr()`。
+- `hudwindow.h/.cpp`：新增 `changeEvent`，语言切换时刷新窗口标题与全屏按钮提示；窗口标题改走 `tr()`。
+- `uicontroller.h/.cpp`：新增 `deviceNameIsDefault_` 标记；`setDeviceName` 记录是否为默认占位；构造函数按当前语言初始化默认设备名；`retranslateTriggerStatus()` 同步刷新默认设备名。
+- `multicameravideogrid.cpp`：`VideoWindowWidget::changeEvent` 中，语言切换时同步刷新独立显示窗口标题。
+- `settingscontroller.cpp`：`language_` 改取 `LanguageManager::currentLocale()`，与启动语言一致。
+- 四个 `.ts`：新增 `MainWindow`、`CameraManager`、`VideoRecorder`、`HudWindow`、`MessageDialog`、`RecordStatusPanel` 缺失条目（各语言共新增约 40 条），并为 `ThemedMessageDialog` 补"取消"。
+- 主 UI 标题栏公司名：`qml/Main.qml` 由"舟山渊视科技有限公司  V4.5.10"改为"Deep Version Tech  V4.5.10"。
+
+**涉及文件：** `SPW_cameraControlSystem.pro`、`qml/Settings.qml`、`qml/Main.qml`、`videorecorder.cpp`、`cameramanager.cpp`、`hudwindow.h`、`hudwindow.cpp`、`uicontroller.h`、`uicontroller.cpp`、`multicameravideogrid.cpp`、`settingscontroller.cpp`、`translations/app_{zh_CN,en_US,ko_KR,nl_NL}.ts`
+
+**验证结果：**
+- `lrelease` 四个语言全部通过：各 175 条，0 条 unfinished。
+- 用 `lupdate` 从源码重新提取 155 条源字符串，逐一比对四个 `.ts`：全部命中，无遗漏。
+- QML 侧 74 条 `qsTr()` 字符串逐一比对四个 `.ts`：全部命中。
+- 本地增量编译通过（MSVC2019 + Qt 5.15.2 Debug，jom，`BUILD_EXIT=0`）。
+
+**运行验证（待用户）：** 依次切换 中文/English/한국어/Nederlands：标题栏、状态栏、设备面板、设置页、录制面板、确认/取消按钮应全部切换；触发断流、改 IP、磁盘不足、未选相机等弹窗应显示目标语言；多相机模式右键"创建单独显示窗口"，切换语言后独立窗口标题与提示条应更新。
+
+**QC：**
+- 新增仅一个 bool 成员与若干字符串刷新逻辑，无堆分配、无新增连接、无定时器；`HudWindow::changeEvent` 仅做文本赋值。
+- 语言切换刷新路径不在帧回调/热路径内，不影响拉流与录像。
+- 四个 `.ts` 为纯资源文件，随 `embed_translations` 编译进程序，无运行时文件句柄。
+- 未改动任何帧数据、录像、截图路径。
+
+**风险点：**
+- `translations.qrc` 为无效文件（未被 `RESOURCES` 引用），本次未改动，建议后续删除以免误以为 .qm 已打包。
+- `main.cpp` 的"程序已运行"弹窗在语言加载前弹出，且为单实例场景，保持原样。
+- 日志区历史行仍是写入时的语言，属预期行为。
+
+---
+
+### [2026-12-03] 修复录像前磁盘检测误报
+**修改目标：** 修复"明明磁盘有空间，开始录像却提示剩余空间不足"的误报。
+
+**根因：**
+1. 检测路径写死为 `D:/SP_camera_record`，与设置页实际配置的录像路径无关。录像目录配置在其他盘时，检测的是错误的卷。
+2. 未校验卷是否可解析。目标目录尚未创建、盘符不存在、网络盘未就绪时，`QStorageInfo` 无效，`bytesAvailable()` 返回 -1/0，恒小于 1GB 阈值，必然误报。
+3. 低空间提示走 QML 弹窗但立即断开 `messageDialogAccepted/Rejected` 连接，`continueRecording` 从未被读取，用户点"取消"也不会生效（缺陷）。
+
+**修改：**
+- `mainwindow.cpp`：新增 `storageForPath()`，先按 `QStorageInfo::mountedVolumes()` 的根路径做前缀匹配（不要求目标目录已存在），匹配不到再回退 `QStorageInfo(path)`。
+- 检测路径改为 `uiCtrl_->recordSavePath()` → `currentRecordOptions_.recordPath` → 默认值 三级回退。
+- 卷无法解析或 `bytesAvailable() < 0` 时跳过检查并写 warning 日志，不再弹误报。
+- 改为阻塞式询问：`ThemedMessageDialog::question()`，用户选择取消则直接 `return`，不开始录像；日志记录路径、卷、可用空间。
+- `themedmessagedialog.h/.cpp`：构造增加 `withCancel` 参数，新增 `question()` 静态方法；`changeEvent` 同步刷新"取消"。
+- `mainwindow.cpp`："打开保存目录"同样由写死路径改为实际配置的录像路径。
+
+**涉及文件：** `mainwindow.cpp`、`themedmessagedialog.h`、`themedmessagedialog.cpp`、`translations/app_{zh_CN,en_US,ko_KR,nl_NL}.ts`
+
+**编译结果：** 通过（MSVC2019 + Qt 5.15.2 Debug，jom，`BUILD_EXIT=0`）。
+
+**运行验证（待用户）：**
+- 录像目录设为非 D 盘（如 E:/record）、本机无 D 盘时开始录像：不应再弹"空间不足"。
+- 录像目录不存在时首次录像：不应误报，`runtime.log` 出现 `Disk check skipped` 时说明已跳过而非误报。
+- 真实低空间（<1GB）：弹窗显示实际路径与 MB 数；点"取消"不进入录像，点"确定"正常开始。
+- 点击"打开保存目录"应打开设置页配置的目录。
+
+**QC：**
+- `storageForPath` 仅在点击"开始录像"时调用一次，非热路径；返回值为值类型，无堆分配。
+- `ThemedMessageDialog::question` 为栈对象 + 父指针，`exec()` 后立即析构；新增 `cancelBtn_` 由 Qt 父子关系管理。
+- 新增 lambda 捕获 `ctrl`/`this`，生命周期与既有连接一致。
+- 未改动录像帧路径与编码逻辑。
+
+**风险点：**
+- 卷前缀匹配对 `subst` 虚拟盘、网络映射盘可能匹配不到，此时回退 `QStorageInfo(path)`；仍无效则跳过检查（宁可漏报不误报）。
+- 1GB 固定阈值未改，属产品策略。
+
+---
+
+### [2026-12-03] 版本号升级至 V4.5.11
+**修改目标：** 标题栏版本号由 V4.5.10 升级为 V4.5.11。
+
+**修改：** `qml/Main.qml` 标题栏文字改为 "Deep Version Tech  V4.5.11"。全工程检索 `.qml/.cpp/.h/.ts/.pro/.rc`，版本号仅此一处显示；`.rc` 中版本信息仍为 0.0.0.0，翻译文件无版本号条目。
+
+**涉及文件：** `qml/Main.qml`
+**编译结果：** 通过（MSVC2019 + Qt 5.15.2 Debug，jom，`BUILD_EXIT=0`）
+**运行验证：** 启动后标题栏应显示 "Deep Version Tech  V4.5.11"。
+**QC：** 仅一处静态文本改动，无新增对象、连接、定时器或运行时资源。
+**风险点：** 无
+
+---

@@ -66,20 +66,20 @@ void VideoRecorder::receiveFrame2Save(QSharedPointer<QImage> img)
     const QImage& ref = *img;
 
     if (snapshotRootDir_.isEmpty()) {
-        emit sendMSG2ui(QStringLiteral("[VideoRecorder] 单帧保存失败：截图根目录未设置"));
+        emit sendMSG2ui(QStringLiteral("[VideoRecorder] ") + tr("单帧保存失败：截图根目录未设置"));
         return;
     }
 
     ImageFormat fmt = myCaptureType;
     QString path = makeSnapshotFilePathLocked(fmt);
     if (path.isEmpty()) {
-        emit sendMSG2ui(QStringLiteral("[VideoRecorder] 单帧保存失败：生成文件路径失败"));
+        emit sendMSG2ui(QStringLiteral("[VideoRecorder] ") + tr("单帧保存失败：生成文件路径失败"));
         return;
     }
 
     const char* fmtStr = imageFormatToQtString(fmt);
     if (!ref.save(path, fmtStr)) {
-        emit sendMSG2ui(QStringLiteral("[VideoRecorder] 单帧保存失败：%1").arg(path));
+        emit sendMSG2ui(QStringLiteral("[VideoRecorder] ") + tr("单帧保存失败：%1").arg(path));
         return;
     }
 
@@ -136,7 +136,7 @@ void VideoRecorder::receiveFrame2Record(QSharedPointer<QImage> img)
         }
         closeEncoderLocked();
         emit recordingStopped(finishedPath);
-        emit sendMSG2ui(QStringLiteral("[VideoRecorder] 录像已保存到：%1").arg(finishedPath));
+        emit sendMSG2ui(QStringLiteral("[VideoRecorder] ") + tr("录像已保存到：%1").arg(finishedPath));
 
         // 立即开新文件
         frameIndex_ = 0;
@@ -146,7 +146,7 @@ void VideoRecorder::receiveFrame2Record(QSharedPointer<QImage> img)
         if (!openEncoderLockedForImage(*img)) {
             recording_ = false;
             encoderOpened_ = false;
-            emit sendMSG2ui(QStringLiteral("[VideoRecorder] 新段录制初始化失败"));
+            emit sendMSG2ui(QStringLiteral("[VideoRecorder] ") + tr("新段录制初始化失败"));
             return;
         }
         encoderOpened_ = true;
@@ -154,7 +154,7 @@ void VideoRecorder::receiveFrame2Record(QSharedPointer<QImage> img)
     }
 
     if (!encodeImageLocked(*img)) {
-        emit sendMSG2ui(QStringLiteral("[VideoRecorder] 视频编码失败"));
+        emit sendMSG2ui(QStringLiteral("[VideoRecorder] ") + tr("视频编码失败"));
     }
 
     // 每秒发送一次时长更新（用于更新 UI 的录像时长显示）
@@ -297,14 +297,14 @@ void VideoRecorder::startRecording()
     }
     if (recording_) {
         qWarning() << "[REC-START-FAIL] already recording, ignore";
-        emit sendMSG2ui(QStringLiteral("[VideoRecorder] 当前已在录制中"));
+        emit sendMSG2ui(QStringLiteral("[VideoRecorder] ") + tr("当前已在录制中"));
         return;
     }
 
     currentOptions_.container = myRecordType;
 
     if (currentOptions_.container == VideoContainer::AVI) {
-        emit sendMSG2ui(QStringLiteral("[VideoRecorder] AVI 容器兼容性较差，已自动切换为 MP4"));
+        emit sendMSG2ui(QStringLiteral("[VideoRecorder] ") + tr("AVI 容器兼容性较差，已自动切换为 MP4"));
         currentOptions_.container = VideoContainer::MP4;
     }
 
@@ -351,7 +351,7 @@ void VideoRecorder::stopRecording()
 
     if (!finishedPath.isEmpty()) {
         emit recordingStopped(finishedPath);
-        emit sendMSG2ui(QStringLiteral("[VideoRecorder] 录像已保存到：%1").arg(finishedPath));
+        emit sendMSG2ui(QStringLiteral("[VideoRecorder] ") + tr("录像已保存到：%1").arg(finishedPath));
     }
 }
 

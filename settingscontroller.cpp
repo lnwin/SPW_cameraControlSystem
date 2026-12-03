@@ -22,7 +22,8 @@ void SettingsController::load()
     setCaptureType(s.value("format/captureType", 0).toInt());
     setRecordType(s.value("format/recordType",   0).toInt());
     setOverlayEnabled(s.value("overlay/enabled", true).toBool());
-    language_ = s.value("language/locale", "zh_CN").toString();
+    // 语言以 LanguageManager 当前实际加载的语言为准，避免设置页高亮与实际语言不一致
+    language_ = LanguageManager::instance().currentLocale();
 }
 
 void SettingsController::save()

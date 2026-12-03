@@ -84,7 +84,7 @@ public:
     int         lensIris()             const { return lensIris_; }
 
 public slots:
-    void setDeviceName(const QString& v)    { if (deviceName_ == v) return; deviceName_ = v; emit deviceNameChanged(); }
+    void setDeviceName(const QString& v)    { deviceNameIsDefault_ = (v == tr("未连接")); if (deviceName_ == v) return; deviceName_ = v; emit deviceNameChanged(); }
     void setDeviceIp(const QString& v)      { if (deviceIp_ == v) return; deviceIp_ = v; emit deviceIpChanged(); }
     void setRtspConnected(bool v)           { if (rtspConnected_ == v) return; rtspConnected_ = v; emit rtspConnectedChanged(); }
     void setDeviceOnline(bool v)            { if (deviceOnline_ == v) return; deviceOnline_ = v; emit deviceOnlineChanged(); }
@@ -206,6 +206,8 @@ private slots:
 private:
     QString     currentTime_;
     QString     deviceName_          = "未连接";
+    // 设备名当前是否为“未连接”默认占位文字（语言切换时需随语言刷新）
+    bool        deviceNameIsDefault_ = true;
     QString     deviceIp_            = "--";
     bool        rtspConnected_       = false;
     bool        deviceOnline_        = false;

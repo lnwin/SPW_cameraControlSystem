@@ -259,7 +259,7 @@ void CameraManager::checkIpSubnet(const QString& cameraIp, const QString& sn)
         // 使用 QTimer 延迟弹窗，避免阻塞设备发现流程
         // 注意：弹窗功能已移至 UiController，这里仅记录日志
         QTimer::singleShot(500, this, [this, sn, msg](){
-            emit logMessage(sn, QString("[网段警告] %1").arg(msg));
+            emit logMessage(sn, tr("[网段警告] %1").arg(msg));
         });
     }
 }
@@ -391,7 +391,7 @@ void CameraManager::onDeviceOffline(const QString& sn)
     // removeCamera 内部已处理选中相机切换、lastFpsMap_ 清理、warnedDevices_ 清理
     if (cameras_.contains(sn)) {
         removeCamera(sn);
-        emit logMessage(sn, QString("设备 [%1] 已离线，已从列表中移除").arg(sn));
+        emit logMessage(sn, tr("设备 [%1] 已离线，已从列表中移除").arg(sn));
     }
 
     // 更新活跃流计数，触发 UI 布局自适应

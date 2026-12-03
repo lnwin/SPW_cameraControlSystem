@@ -40,6 +40,27 @@ static int calcNextPullIntervalMs(int streak)
     return 33;
 }
 
+// ── 磁盘空间检查辅助 ────────────────────────────────────────────────────────
+// 按目标路径所在卷查询存储信息。QStorageInfo(path) 在目录尚未创建、网络盘未就绪
+// 等情况下可能无法解析卷，此时会返回无效对象，进而被误判成“空间不足”。
+// 这里先按已挂载卷的根路径做前缀匹配（不要求目标目录已存在），匹配不到再回退。
+static QStorageInfo storageForPath(const QString& path)
+{
+    const QString abs = QDir::cleanPath(QDir(path).absolutePath());
+    const QList<QStorageInfo> volumes = QStorageInfo::mountedVolumes();
+    for (const QStorageInfo& v : volumes) {
+        if (!v.isValid() || !v.isReady()) continue;
+        QString root = QDir::cleanPath(v.rootPath());
+        if (root.endsWith('/')) root.chop(1);
+        if (root.isEmpty()) continue;
+        if (abs.compare(root, Qt::CaseInsensitive) == 0
+            || abs.startsWith(root + '/', Qt::CaseInsensitive)) {
+            return v;
+        }
+    }
+    return QStorageInfo(path);
+}
+
 // ── 叠加时间文字 ─────────────────────────────────────────────────────────────
 // 将 src 叠加时间戳后写入 dst（复用 dst 缓冲，避免每帧分配 8MB）
 static void applyOverlayInto(QImage& dst, const QImage& src, const QString& topText)
@@ -602,41 +623,37 @@ void MainWindow::on_action_startRecord_triggered()
             return;
         }
 
-        // 检查磁盘空间
-        QString recordPath = "D:/SP_camera_record";
-        QStorageInfo storage(recordPath);
-        qint64 availableBytes = storage.bytesAvailable();
+        // 检查磁盘空间：必须使用设置页实际配置的录像路径。
+        // 原来这里写死 "D:/SP_camera_record"，当录像目录配置在其他盘、
+        // 或本机没有 D: 盘时，会检查错误的卷（甚至得到无效卷），从而误报空间不足。
+        QString recordPath = uiCtrl_ ? uiCtrl_->recordSavePath() : QString();
+        if (recordPath.isEmpty()) recordPath = currentRecordOptions_.recordPath;
+        if (recordPath.isEmpty()) recordPath = "D:/SP_camera_record";
+
+        const QStorageInfo storage = storageForPath(recordPath);
+        const bool storageKnown = storage.isValid() && storage.isReady();
+        const qint64 availableBytes = storageKnown ? storage.bytesAvailable() : -1;
         qint64 requiredBytes = 1LL * 1024 * 1024 * 1024; // 1GB
 
-        qInfo() << "[REC-START] Disk space check: available=" << (availableBytes / 1024 / 1024) << "MB"
+        qInfo() << "[REC-START] Disk space check: path=" << recordPath
+                << "volume=" << (storageKnown ? storage.rootPath() : QString("<unresolved>"))
+                << "available=" << (availableBytes >= 0 ? availableBytes / 1024 / 1024 : -1) << "MB"
                 << "required=" << (requiredBytes / 1024 / 1024) << "MB";
 
-        if (availableBytes < requiredBytes) {
+        if (!storageKnown || availableBytes < 0) {
+            // 无法解析录像路径所在的卷（目录尚未创建、网络盘未就绪等）：跳过检查，避免误报
+            qWarning() << "[REC-START] Disk check skipped: cannot resolve volume for" << recordPath;
+        } else if (availableBytes < requiredBytes) {
             QString msg = tr("警告：录像磁盘 %1 剩余空间不足 1GB（当前剩余：%2 MB），可能导致录像失败。\n\n是否继续录像？")
                             .arg(recordPath)
                             .arg(availableBytes / 1024 / 1024);
 
-            // 使用 UiController 显示 QML 风格弹窗
-            if (uiCtrl_) {
-                // 使用信号连接处理用户响应
-                bool continueRecording = false;
-                auto conn1 = QObject::connect(uiCtrl_, &UiController::messageDialogAccepted, this, [&continueRecording](){
-                    continueRecording = true;
-                });
-                auto conn2 = QObject::connect(uiCtrl_, &UiController::messageDialogRejected, this, [&continueRecording](){
-                    continueRecording = false;
-                });
-
-                uiCtrl_->showMessage(tr("磁盘空间不足"), msg, true);  // showCancel=true
-
-                // 等待用户响应（简化实现：直接询问用户决策，不阻塞事件循环）
-                // 实际这里应该改为异步回调处理，但为保持现有逻辑，先使用 toast 提示
-                QObject::disconnect(conn1);
-                QObject::disconnect(conn2);
-
-                // 改为简单提示，继续执行
-                qInfo() << "[REC-START] Low disk space warning shown";
+            // 阻塞式询问：选择取消则不开始录像
+            if (!ThemedMessageDialog::question(this, tr("磁盘空间不足"), msg)) {
+                qInfo() << "[REC-START] User cancelled recording due to low disk space";
+                return;
             }
+            qInfo() << "[REC-START] User chose to continue despite low disk space";
         }
 
         qInfo() << "[REC-START] Multi-camera recording started for" << activeSns.size() << "cameras:" << activeSns;
@@ -888,8 +905,12 @@ void MainWindow::bindUiController(UiController* ctrl)
             }
         }
     });
-    connect(ctrl, &UiController::requestOpenFolder, this, [this](){
-        QDesktopServices::openUrl(QUrl::fromLocalFile("D:/SP_camera_record"));
+    connect(ctrl, &UiController::requestOpenFolder, this, [this, ctrl](){
+        // 打开实际配置的录像目录，避免写死默认路径导致打开错误位置
+        QString dir = ctrl->recordSavePath();
+        if (dir.isEmpty()) dir = currentRecordOptions_.recordPath;
+        if (dir.isEmpty()) dir = "D:/SP_camera_record";
+        QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
     });
     connect(ctrl, &UiController::brightnessChanged, this, [this, ctrl](){
         emit sendCameraExporeGain(curSelectedSn_, ctrl->exposureUs(), ctrl->brightness());

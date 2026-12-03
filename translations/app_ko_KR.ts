@@ -43,6 +43,7 @@
 <context>
     <name>ThemedMessageDialog</name>
     <message><source>确定</source><translation>확인</translation></message>
+    <message><source>取消</source><translation>취소</translation></message>
 </context>
 <context>
     <name>SettingsController</name>
@@ -177,5 +178,62 @@
     <name>VideoRecorder</name>
     <message><source>视频根目录未设置</source><translation>비디오 루트 디렉토리가 설정되지 않았습니다</translation></message>
     <message><source>视频录制初始化失败（编码器打开失败，请检查路径/磁盘/H264支持）</source><translation>녹화 초기화 실패 (인코더 열기 실패 — 경로, 디스크 공간, H264 지원을 확인하세요)</translation></message>
+</context>
+<context>
+    <name>MainWindow</name>
+    <message><source>警告：录像磁盘 %1 剩余空间不足 1GB（当前剩余：%2 MB），可能导致录像失败。&#10;&#10;是否继续录像？</source><translation>경고: 녹화 디스크 %1의 남은 공간이 1GB 미만입니다(현재 남은 용량: %2 MB). 녹화가 실패할 수 있습니다.&#10;&#10;계속 녹화하시겠습니까?</translation></message>
+    <message><source>磁盘空间不足</source><translation>디스크 공간 부족</translation></message>
+    <message><source>没有相机正在拉流，无法截图。</source><translation>스트리밍 중인 카메라가 없어 스크린샷을 찍을 수 없습니다.</translation></message>
+    <message><source>没有相机正在拉流，无法开始录像。</source><translation>스트리밍 중인 카메라가 없어 녹화를 시작할 수 없습니다.</translation></message>
+    <message><source>设备刚上线，RTSP 服务尚未就绪，请稍候约 3 秒后再开启。</source><translation>장치가 방금 온라인이 되어 RTSP 서비스가 아직 준비되지 않았습니다. 약 3초 후에 다시 시도하세요.</translation></message>
+    <message><source>连接相机失败：%1&#10;请检查相机网络、GStreamer 运行库和发布包完整性。</source><translation>카메라 연결 실패: %1&#10;카메라 네트워크, GStreamer 런타임 및 배포 패키지 무결성을 확인하세요.</translation></message>
+    <message><source>连接相机时发生未知异常，请检查发布包完整性并查看 logs/runtime.log。</source><translation>카메라 연결 중 알 수 없는 예외가 발생했습니다. 배포 패키지 무결성과 logs/runtime.log를 확인하세요.</translation></message>
+    <message><source>截图保存：共 %1 个相机</source><translation>스크린샷 저장: 카메라 %1대</translation></message>
+    <message><source>开始录像：共 %1 个相机</source><translation>녹화 시작: 카메라 %1대</translation></message>
+    <message><source>停止录像：共 %1 个相机</source><translation>녹화 중지: 카메라 %1대</translation></message>
+    <message><source>没有相机准备好录像。</source><translation>녹화할 준비가 된 카메라가 없습니다.</translation></message>
+    <message><source>设备已接受 IP 修改请求，正在切换网络...</source><translation>장치가 IP 변경 요청을 수락했습니다. 네트워크를 전환하는 중...</translation></message>
+    <message><source>设备 [%1] IP 修改成功：%2</source><translation>장치 [%1] IP 변경 성공: %2</translation></message>
+    <message><source>设备 [%1] IP 修改失败（下位机返回 failed）。</source><translation>장치 [%1] IP 변경 실패(장치가 failed를 반환했습니다).</translation></message>
+    <message><source>设备 [%1] 已接受 IP 修改，但使用新 IP [%2] 重连超时，请检查网线或网段配置。</source><translation>장치 [%1]이(가) IP 변경을 수락했지만 새 IP [%2]로 재연결하는 중 시간 초과되었습니다. 케이블 또는 네트워크 대역 설정을 확인하세요.</translation></message>
+    <message><source>当前相机不具备硬件触发功能，已退回软件触发。</source><translation>현재 카메라는 하드웨어 트리거를 지원하지 않아 소프트웨어 트리거로 복귀했습니다.</translation></message>
+</context>
+<context>
+    <name>CameraManager</name>
+    <message><source>警告：相机 [%1] 的 IP 地址 %2 与本机 IP (%3) 不在同一网段，可能无法正常通信。请检查网络配置。</source><translation>경고: 카메라 [%1]의 IP 주소 %2이(가) 이 PC의 IP(%3)와 같은 네트워크 대역에 있지 않아 통신이 원활하지 않을 수 있습니다. 네트워크 설정을 확인하세요.</translation></message>
+    <message><source>未知</source><translation>알 수 없음</translation></message>
+    <message><source>[网段警告] %1</source><translation>[네트워크 대역 경고] %1</translation></message>
+    <message><source>设备 [%1] 已离线，已从列表中移除</source><translation>장치 [%1]이(가) 오프라인 상태가 되어 목록에서 제거되었습니다</translation></message>
+</context>
+<context>
+    <name>VideoRecorder</name>
+    <message><source>单帧保存失败：截图根目录未设置</source><translation>단일 프레임 저장 실패: 스크린샷 루트 디렉토리가 설정되지 않았습니다</translation></message>
+    <message><source>单帧保存失败：生成文件路径失败</source><translation>단일 프레임 저장 실패: 파일 경로 생성 실패</translation></message>
+    <message><source>单帧保存失败：%1</source><translation>단일 프레임 저장 실패: %1</translation></message>
+    <message><source>录像已保存到：%1</source><translation>녹화 저장 위치: %1</translation></message>
+    <message><source>新段录制初始化失败</source><translation>새 세그먼트 녹화 초기화 실패</translation></message>
+    <message><source>视频编码失败</source><translation>비디오 인코딩 실패</translation></message>
+    <message><source>当前已在录制中</source><translation>이미 녹화 중입니다</translation></message>
+    <message><source>AVI 容器兼容性较差，已自动切换为 MP4</source><translation>AVI 컨테이너는 호환성이 낮아 MP4로 자동 전환되었습니다</translation></message>
+</context>
+<context>
+    <name>HudWindow</name>
+    <message><source>SPW 工业相机控制系统 - HUD</source><translation>SPW 산업용 카메라 시스템 - HUD</translation></message>
+</context>
+<context>
+    <name>MessageDialog</name>
+    <message><source>确定</source><translation>확인</translation></message>
+    <message><source>取消</source><translation>취소</translation></message>
+</context>
+<context>
+    <name>RecordStatusPanel</name>
+    <message><source>录像状态</source><translation>녹화 상태</translation></message>
+    <message><source>状态</source><translation>상태</translation></message>
+    <message><source>录像中</source><translation>녹화 중</translation></message>
+    <message><source>已停止</source><translation>정지됨</translation></message>
+    <message><source>当前文件</source><translation>현재 파일</translation></message>
+    <message><source>分段编号</source><translation>분절 번호</translation></message>
+    <message><source>分段时长</source><translation>분절 시간</translation></message>
+    <message><source>总时长</source><translation>총 시간</translation></message>
 </context>
 </TS>

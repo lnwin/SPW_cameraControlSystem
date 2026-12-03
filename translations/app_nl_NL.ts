@@ -43,6 +43,7 @@
 <context>
     <name>ThemedMessageDialog</name>
     <message><source>确定</source><translation>OK</translation></message>
+    <message><source>取消</source><translation>Annuleren</translation></message>
 </context>
 <context>
     <name>SettingsController</name>
@@ -177,5 +178,62 @@
     <name>VideoRecorder</name>
     <message><source>视频根目录未设置</source><translation>Videohoofddirectory niet ingesteld</translation></message>
     <message><source>视频录制初始化失败（编码器打开失败，请检查路径/磁盘/H264支持）</source><translation>Opname-initialisatie mislukt (encoder openen mislukt — controleer pad, schijfruimte en H264-ondersteuning)</translation></message>
+</context>
+<context>
+    <name>MainWindow</name>
+    <message><source>警告：录像磁盘 %1 剩余空间不足 1GB（当前剩余：%2 MB），可能导致录像失败。&#10;&#10;是否继续录像？</source><translation>Waarschuwing: de opnameschijf %1 heeft minder dan 1 GB vrije ruimte (resterend: %2 MB). Opnemen kan mislukken.&#10;&#10;Doorgaan met opnemen?</translation></message>
+    <message><source>磁盘空间不足</source><translation>Onvoldoende schijfruimte</translation></message>
+    <message><source>没有相机正在拉流，无法截图。</source><translation>Geen enkele camera streamt. Kan geen schermafbeelding maken.</translation></message>
+    <message><source>没有相机正在拉流，无法开始录像。</source><translation>Geen enkele camera streamt. Kan opname niet starten.</translation></message>
+    <message><source>设备刚上线，RTSP 服务尚未就绪，请稍候约 3 秒后再开启。</source><translation>Het apparaat is net online gekomen en de RTSP-service is nog niet gereed. Wacht ongeveer 3 seconden en probeer het opnieuw.</translation></message>
+    <message><source>连接相机失败：%1&#10;请检查相机网络、GStreamer 运行库和发布包完整性。</source><translation>Verbinding met camera mislukt: %1&#10;Controleer het cameranetwerk, de GStreamer-runtime en de integriteit van het pakket.</translation></message>
+    <message><source>连接相机时发生未知异常，请检查发布包完整性并查看 logs/runtime.log。</source><translation>Onbekende fout bij verbinden met camera. Controleer de integriteit van het pakket en logs/runtime.log.</translation></message>
+    <message><source>截图保存：共 %1 个相机</source><translation>Schermafbeeldingen opgeslagen: %1 camera(s)</translation></message>
+    <message><source>开始录像：共 %1 个相机</source><translation>Opname gestart: %1 camera(s)</translation></message>
+    <message><source>停止录像：共 %1 个相机</source><translation>Opname gestopt: %1 camera(s)</translation></message>
+    <message><source>没有相机准备好录像。</source><translation>Geen enkele camera is gereed voor opname.</translation></message>
+    <message><source>设备已接受 IP 修改请求，正在切换网络...</source><translation>Het apparaat heeft het verzoek tot IP-wijziging geaccepteerd. Netwerk wordt omgeschakeld...</translation></message>
+    <message><source>设备 [%1] IP 修改成功：%2</source><translation>IP van apparaat [%1] succesvol gewijzigd: %2</translation></message>
+    <message><source>设备 [%1] IP 修改失败（下位机返回 failed）。</source><translation>IP-wijziging van apparaat [%1] mislukt (apparaat gaf failed terug).</translation></message>
+    <message><source>设备 [%1] 已接受 IP 修改，但使用新 IP [%2] 重连超时，请检查网线或网段配置。</source><translation>Apparaat [%1] heeft de IP-wijziging geaccepteerd, maar opnieuw verbinden met het nieuwe IP [%2] is verlopen. Controleer de kabel of de subnetconfiguratie.</translation></message>
+    <message><source>当前相机不具备硬件触发功能，已退回软件触发。</source><translation>Deze camera ondersteunt geen hardwaretrigger. Teruggeschakeld naar softwaretrigger.</translation></message>
+</context>
+<context>
+    <name>CameraManager</name>
+    <message><source>警告：相机 [%1] 的 IP 地址 %2 与本机 IP (%3) 不在同一网段，可能无法正常通信。请检查网络配置。</source><translation>Waarschuwing: het IP-adres %2 van camera [%1] bevindt zich niet in hetzelfde subnet als deze pc (%3). Communicatie kan mislukken. Controleer de netwerkconfiguratie.</translation></message>
+    <message><source>未知</source><translation>Onbekend</translation></message>
+    <message><source>[网段警告] %1</source><translation>[Subnetwaarschuwing] %1</translation></message>
+    <message><source>设备 [%1] 已离线，已从列表中移除</source><translation>Apparaat [%1] is offline gegaan en uit de lijst verwijderd</translation></message>
+</context>
+<context>
+    <name>VideoRecorder</name>
+    <message><source>单帧保存失败：截图根目录未设置</source><translation>Opslaan van enkel frame mislukt: hoofdmap voor schermafbeeldingen niet ingesteld</translation></message>
+    <message><source>单帧保存失败：生成文件路径失败</source><translation>Opslaan van enkel frame mislukt: bestandspad genereren mislukt</translation></message>
+    <message><source>单帧保存失败：%1</source><translation>Opslaan van enkel frame mislukt: %1</translation></message>
+    <message><source>录像已保存到：%1</source><translation>Opname opgeslagen in: %1</translation></message>
+    <message><source>新段录制初始化失败</source><translation>Initialisatie van nieuw segment mislukt</translation></message>
+    <message><source>视频编码失败</source><translation>Video-encodering mislukt</translation></message>
+    <message><source>当前已在录制中</source><translation>Er wordt al opgenomen</translation></message>
+    <message><source>AVI 容器兼容性较差，已自动切换为 MP4</source><translation>AVI heeft slechte compatibiliteit. Automatisch overgeschakeld naar MP4</translation></message>
+</context>
+<context>
+    <name>HudWindow</name>
+    <message><source>SPW 工业相机控制系统 - HUD</source><translation>SPW Industrieel camerasysteem - HUD</translation></message>
+</context>
+<context>
+    <name>MessageDialog</name>
+    <message><source>确定</source><translation>OK</translation></message>
+    <message><source>取消</source><translation>Annuleren</translation></message>
+</context>
+<context>
+    <name>RecordStatusPanel</name>
+    <message><source>录像状态</source><translation>Opnamestatus</translation></message>
+    <message><source>状态</source><translation>Status</translation></message>
+    <message><source>录像中</source><translation>Opname bezig</translation></message>
+    <message><source>已停止</source><translation>Gestopt</translation></message>
+    <message><source>当前文件</source><translation>Huidig bestand</translation></message>
+    <message><source>分段编号</source><translation>Segmentnummer</translation></message>
+    <message><source>分段时长</source><translation>Segmentduur</translation></message>
+    <message><source>总时长</source><translation>Totale duur</translation></message>
 </context>
 </TS>

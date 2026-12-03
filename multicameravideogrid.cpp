@@ -678,6 +678,11 @@ void VideoWindowWidget::changeEvent(QEvent* event)
         }
         update(); // 触发重绘
     }
+
+    // 独立显示窗口标题随语言切换刷新（窗口标题栏文字由 windowTitleChanged 同步）
+    if (event->type() == QEvent::LanguageChange && detachedWin_) {
+        detachedWin_->setWindowTitle(tr("相机 %1").arg(cameraView_ ? cameraView_->sn() : QString()));
+    }
 }
 
 // ==================== MultiCameraVideoGrid ====================

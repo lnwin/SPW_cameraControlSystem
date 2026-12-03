@@ -43,6 +43,7 @@
 <context>
     <name>ThemedMessageDialog</name>
     <message><source>确定</source><translation>确定</translation></message>
+    <message><source>取消</source><translation>取消</translation></message>
 </context>
 <context>
     <name>SettingsController</name>
@@ -177,5 +178,62 @@
     <name>VideoRecorder</name>
     <message><source>视频根目录未设置</source><translation>视频根目录未设置</translation></message>
     <message><source>视频录制初始化失败（编码器打开失败，请检查路径/磁盘/H264支持）</source><translation>视频录制初始化失败（编码器打开失败，请检查路径/磁盘/H264支持）</translation></message>
+</context>
+<context>
+    <name>MainWindow</name>
+    <message><source>警告：录像磁盘 %1 剩余空间不足 1GB（当前剩余：%2 MB），可能导致录像失败。&#10;&#10;是否继续录像？</source><translation>警告：录像磁盘 %1 剩余空间不足 1GB（当前剩余：%2 MB），可能导致录像失败。&#10;&#10;是否继续录像？</translation></message>
+    <message><source>磁盘空间不足</source><translation>磁盘空间不足</translation></message>
+    <message><source>没有相机正在拉流，无法截图。</source><translation>没有相机正在拉流，无法截图。</translation></message>
+    <message><source>没有相机正在拉流，无法开始录像。</source><translation>没有相机正在拉流，无法开始录像。</translation></message>
+    <message><source>设备刚上线，RTSP 服务尚未就绪，请稍候约 3 秒后再开启。</source><translation>设备刚上线，RTSP 服务尚未就绪，请稍候约 3 秒后再开启。</translation></message>
+    <message><source>连接相机失败：%1&#10;请检查相机网络、GStreamer 运行库和发布包完整性。</source><translation>连接相机失败：%1&#10;请检查相机网络、GStreamer 运行库和发布包完整性。</translation></message>
+    <message><source>连接相机时发生未知异常，请检查发布包完整性并查看 logs/runtime.log。</source><translation>连接相机时发生未知异常，请检查发布包完整性并查看 logs/runtime.log。</translation></message>
+    <message><source>截图保存：共 %1 个相机</source><translation>截图保存：共 %1 个相机</translation></message>
+    <message><source>开始录像：共 %1 个相机</source><translation>开始录像：共 %1 个相机</translation></message>
+    <message><source>停止录像：共 %1 个相机</source><translation>停止录像：共 %1 个相机</translation></message>
+    <message><source>没有相机准备好录像。</source><translation>没有相机准备好录像。</translation></message>
+    <message><source>设备已接受 IP 修改请求，正在切换网络...</source><translation>设备已接受 IP 修改请求，正在切换网络...</translation></message>
+    <message><source>设备 [%1] IP 修改成功：%2</source><translation>设备 [%1] IP 修改成功：%2</translation></message>
+    <message><source>设备 [%1] IP 修改失败（下位机返回 failed）。</source><translation>设备 [%1] IP 修改失败（下位机返回 failed）。</translation></message>
+    <message><source>设备 [%1] 已接受 IP 修改，但使用新 IP [%2] 重连超时，请检查网线或网段配置。</source><translation>设备 [%1] 已接受 IP 修改，但使用新 IP [%2] 重连超时，请检查网线或网段配置。</translation></message>
+    <message><source>当前相机不具备硬件触发功能，已退回软件触发。</source><translation>当前相机不具备硬件触发功能，已退回软件触发。</translation></message>
+</context>
+<context>
+    <name>CameraManager</name>
+    <message><source>警告：相机 [%1] 的 IP 地址 %2 与本机 IP (%3) 不在同一网段，可能无法正常通信。请检查网络配置。</source><translation>警告：相机 [%1] 的 IP 地址 %2 与本机 IP (%3) 不在同一网段，可能无法正常通信。请检查网络配置。</translation></message>
+    <message><source>未知</source><translation>未知</translation></message>
+    <message><source>[网段警告] %1</source><translation>[网段警告] %1</translation></message>
+    <message><source>设备 [%1] 已离线，已从列表中移除</source><translation>设备 [%1] 已离线，已从列表中移除</translation></message>
+</context>
+<context>
+    <name>VideoRecorder</name>
+    <message><source>单帧保存失败：截图根目录未设置</source><translation>单帧保存失败：截图根目录未设置</translation></message>
+    <message><source>单帧保存失败：生成文件路径失败</source><translation>单帧保存失败：生成文件路径失败</translation></message>
+    <message><source>单帧保存失败：%1</source><translation>单帧保存失败：%1</translation></message>
+    <message><source>录像已保存到：%1</source><translation>录像已保存到：%1</translation></message>
+    <message><source>新段录制初始化失败</source><translation>新段录制初始化失败</translation></message>
+    <message><source>视频编码失败</source><translation>视频编码失败</translation></message>
+    <message><source>当前已在录制中</source><translation>当前已在录制中</translation></message>
+    <message><source>AVI 容器兼容性较差，已自动切换为 MP4</source><translation>AVI 容器兼容性较差，已自动切换为 MP4</translation></message>
+</context>
+<context>
+    <name>HudWindow</name>
+    <message><source>SPW 工业相机控制系统 - HUD</source><translation>SPW 工业相机控制系统 - HUD</translation></message>
+</context>
+<context>
+    <name>MessageDialog</name>
+    <message><source>确定</source><translation>确定</translation></message>
+    <message><source>取消</source><translation>取消</translation></message>
+</context>
+<context>
+    <name>RecordStatusPanel</name>
+    <message><source>录像状态</source><translation>录像状态</translation></message>
+    <message><source>状态</source><translation>状态</translation></message>
+    <message><source>录像中</source><translation>录像中</translation></message>
+    <message><source>已停止</source><translation>已停止</translation></message>
+    <message><source>当前文件</source><translation>当前文件</translation></message>
+    <message><source>分段编号</source><translation>分段编号</translation></message>
+    <message><source>分段时长</source><translation>分段时长</translation></message>
+    <message><source>总时长</source><translation>总时长</translation></message>
 </context>
 </TS>

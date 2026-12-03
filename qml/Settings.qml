@@ -153,7 +153,8 @@ Rectangle {
                     model: [
                         { label: "中文",    locale: "zh_CN" },
                         { label: "English", locale: "en_US" },
-                        { label: "한국어",  locale: "ko_KR" }
+                        { label: "한국어",  locale: "ko_KR" },
+                        { label: "Nederlands", locale: "nl_NL" }
                     ]
                     delegate: Rectangle {
                         width: 72; height: 26; radius: 2
