@@ -46,26 +46,22 @@ public:
     {
         if (img.isNull()) {
             img_ = QImage();
-            update();
+            if (isVisible()) update();
             return;
         }
 
-        // 深拷贝到自有缓冲：img_ 永远不与外部的 overlayDispBuf_ 共享像素数据。
-        // 若直接 img_ = img（浅拷贝），三缓冲轮转时 overlayDispBuf_[slot].bits()
-        // 触发 Qt 的写时复制 detach，每帧分配/释放 8 MB，
-        // 长时间运行导致 Windows 堆碎片化、malloc 延迟劣化，UI 线程被卡住。
-        if (img_.size() != img.size() || img_.format() != img.format()) {
-            img_ = QImage(img.size(), img.format());
-        }
-        std::memcpy(img_.bits(), img.constBits(),
-                    static_cast<size_t>(img.sizeInBytes()));
+        // QImage 隐式共享：直接持有引用，避免每帧 8MB memcpy。
+        // 调用方必须保证传入的 QImage 在引用期间不被修改：
+        // - 拉流线程的帧池按 QImage::isDetached() 跳过被引用的槽；
+        // - 显示 overlay 缓冲池只在 isDetached() 时复用，否则换新槽。
+        img_ = img;
 
         if (img_.size() != lastImgSize_) {
             lastImgSize_ = img_.size();
             updateGeometry();
             resetView();
         }
-        update();
+        if (isVisible()) update();
     }
 
     void resetView()

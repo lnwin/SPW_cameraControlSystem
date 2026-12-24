@@ -57,6 +57,7 @@ private slots:
     void onReadyRead();
     void onReadyReadHb();
     void checkDeviceTimeout();  // 新增：检查设备超时
+    void checkSocketHealth();   // socket 自愈：绑定失效时自动重新绑定
 
 private:
     void upsertDevice(const QString& sn,
@@ -80,5 +81,6 @@ private:
     mutable QMutex mtx_;
 
     QTimer* timeoutCheckTimer_ = nullptr;  // 新增：超时检查定时器
-    static constexpr qint64 kDeviceTimeoutMs = 15000;  // 15秒超时
+    QTimer* socketCheckTimer_ = nullptr;   // socket 健康检查定时器
+    static constexpr qint64 kDeviceTimeoutMs = 30000;  // 30秒超时（心跳每秒一次，容忍短时丢包/UI卡顿）
 };

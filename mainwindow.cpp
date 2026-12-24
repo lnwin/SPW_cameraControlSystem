@@ -81,8 +81,15 @@ static void applyOverlayInto(QImage& dst, const QImage& src, const QString& topT
     static const QFontMetrics fm(font);
     p.setFont(font);
     const int pad = 6;
-    const QString line = QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm:ss")
-                       + (topText.isEmpty() ? "" : "  " + topText);
+    static qint64 lastSec = -1;
+    static QString tsText;
+    const qint64 sec = QDateTime::currentSecsSinceEpoch();
+    if (sec != lastSec) {
+        lastSec = sec;
+        tsText = QDateTime::fromSecsSinceEpoch(sec).toString("yyyy-MM-dd HH:mm:ss");
+    }
+    const QString line = tsText
+                       + (topText.isEmpty() ? QString() : QStringLiteral("  ") + topText);
     const int w = fm.horizontalAdvance(line) + pad * 2;
     const int h = fm.height() + pad * 2;
     const QRect bg((dst.width() - w) / 2, 6, w, h);
@@ -266,8 +273,8 @@ MainWindow::MainWindow(QWidget* parent)
             return;
         }
 
-        QSharedPointer<QImage> img = viewer_->takeLatestFrameIfNew();
-        if (img && !img->isNull()) {
+        QImage img = viewer_->takeLatestFrameIfNew();
+        if (!img.isNull()) {
             const qint64 now = QDateTime::currentMSecsSinceEpoch();
             const qint64 until = g_dropUntilMs.value(this, 0);
             if (!(until > 0 && now < until)) {
@@ -286,10 +293,14 @@ MainWindow::MainWindow(QWidget* parent)
                 }
 
                 if (view_) {
-                    QImage& disp = overlayDispBuf_[overlayDispIdx_];
+                    auto& slot = overlayDispBuf_[overlayDispIdx_];
                     overlayDispIdx_ = (overlayDispIdx_ + 1) % 3;
-                    applyOverlayInto(disp, *img, overlayTopText_);
-                    view_->setImage(disp);
+                    if (!slot || slot->size() != img.size() || slot->format() != img.format()
+                        || !slot->isDetached()) {
+                        slot = QSharedPointer<QImage>::create(img.size(), img.format());
+                    }
+                    applyOverlayInto(*slot, img, overlayTopText_);
+                    view_->setImage(*slot);
                 }
 
                 if (isRecording_) {
@@ -297,9 +308,10 @@ MainWindow::MainWindow(QWidget* parent)
                         // 录像跨线程：每帧独立分配一帧，避免与录像线程读缓冲竞争
                         // （仍比原来 copy+create 少一次分配）
                         auto rec = QSharedPointer<QImage>::create();
-                        applyOverlayInto(*rec, *img, overlayTopText_);
-                        emit sendFrame2Record(rec);
+                        applyOverlayInto(*rec, img, overlayTopText_);
+                        emit sendFrame2Record(*rec);
                     } else {
+                        // 浅拷贝 QImage 头（共享像素），避免跨线程期间帧池槽被覆盖
                         emit sendFrame2Record(img);
                     }
                 }
@@ -307,8 +319,8 @@ MainWindow::MainWindow(QWidget* parent)
                     if (overlayEnabled_) {
                         // 截图非热路径，单独分配一帧即可
                         auto snap = QSharedPointer<QImage>::create();
-                        applyOverlayInto(*snap, *img, overlayTopText_);
-                        emit sendFrame2Capture(snap);
+                        applyOverlayInto(*snap, img, overlayTopText_);
+                        emit sendFrame2Capture(*snap);
                     } else {
                         emit sendFrame2Capture(img);
                     }
@@ -323,7 +335,7 @@ MainWindow::MainWindow(QWidget* parent)
 
         const int nextMs = (g_lastNewFrameMs.value(this, 0) == 0)
                          ? qMin(calcNextPullIntervalMs(g_noFrameStreak.value(this, 0)), 8)
-                         : calcNextPullIntervalMs(g_noFrameStreak.value(this, 0));
+                         : qMax(calcNextPullIntervalMs(g_noFrameStreak.value(this, 0)), 8);
         if (g_previewLoopOn.value(this, false)) previewPullTimer_->start(nextMs);
     });
 
@@ -1052,8 +1064,15 @@ void MainWindow::bindUiController(UiController* ctrl)
                     qint64 now = QDateTime::currentMSecsSinceEpoch();
                     qint64 lastFrame = cam->lastFrameMs();
                     bool videoAlive = (lastFrame > 0 && (now - lastFrame) <= 1200);
+                    // 设备在线以心跳为准，视频状态单独展示，避免视频被抢占/抖动时误报设备离线
+                    bool devOnline = false;
+                    if (mgr_) {
+                        DeviceInfo selDev;
+                        if (mgr_->getDevice(curSelectedSn_, selDev))
+                            devOnline = (now - selDev.lastSeenMs) <= 10000;
+                    }
                     ctrl->setRtspConnected(videoAlive);
-                    ctrl->setDeviceOnline(videoAlive);
+                    ctrl->setDeviceOnline(devOnline);
 
                     if (videoAlive) {
                         ctrl->setCurrentFps(static_cast<int>(cam->currentFps()));

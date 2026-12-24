@@ -56,14 +56,14 @@ void VideoRecorder::receiveRecordOptions(myRecordOptions myOptions)
 
 // ========== 单帧保存 ==========
 
-void VideoRecorder::receiveFrame2Save(QSharedPointer<QImage> img)
+void VideoRecorder::receiveFrame2Save(QImage img)
 {
     QMutexLocker lk(&mutex_);
-    if (img.isNull() || img->isNull()) {
+    if (img.isNull()) {
         qWarning() << "[VideoRecorder] receiveFrame2Save: empty image, skip.";
         return;
     }
-    const QImage& ref = *img;
+    const QImage& ref = img;
 
     if (snapshotRootDir_.isEmpty()) {
         emit sendMSG2ui(QStringLiteral("[VideoRecorder] ") + tr("单帧保存失败：截图根目录未设置"));
@@ -89,12 +89,12 @@ void VideoRecorder::receiveFrame2Save(QSharedPointer<QImage> img)
 
 // ========== 录制帧输入 ==========
 
-void VideoRecorder::receiveFrame2Record(QSharedPointer<QImage> img)
+void VideoRecorder::receiveFrame2Record(QImage img)
 {
     QMutexLocker lk(&mutex_);
 
-    if (!recording_) return;
-    if (img.isNull()) return;
+    if (!recording_) { emit frameConsumed(); return; }
+    if (img.isNull()) { emit frameConsumed(); return; }
 
     if (!encoderOpened_) {
         frameIndex_ = 0;
@@ -102,13 +102,14 @@ void VideoRecorder::receiveFrame2Record(QSharedPointer<QImage> img)
         recStartUs_ = 0;
         lastDurationUpdateMs_ = 0;  // 重置时长更新计数器
 
-        if (!openEncoderLockedForImage(*img)) {
+        if (!openEncoderLockedForImage(img)) {
             recording_ = false;
             encoderOpened_ = false;
             const QString r = tr("视频录制初始化失败（编码器打开失败，请检查路径/磁盘/H264支持）");
             qWarning() << "[REC-START-FAIL]" << r;
             emit sendMSG2ui(QStringLiteral("[VideoRecorder] ") + r);
             emit recordingFailed(r);   // ← notify MainWindow to reset isRecording_
+            emit frameConsumed();
             return;
         }
 
@@ -143,17 +144,18 @@ void VideoRecorder::receiveFrame2Record(QSharedPointer<QImage> img)
         lastPtsMs_ = 0;
         recStartUs_ = 0;
         lastDurationUpdateMs_ = 0;  // 重置时长更新计数器
-        if (!openEncoderLockedForImage(*img)) {
+        if (!openEncoderLockedForImage(img)) {
             recording_ = false;
             encoderOpened_ = false;
             emit sendMSG2ui(QStringLiteral("[VideoRecorder] ") + tr("新段录制初始化失败"));
+            emit frameConsumed();
             return;
         }
         encoderOpened_ = true;
         emit recordingStarted(currentRecordingPath_);
     }
 
-    if (!encodeImageLocked(*img)) {
+    if (!encodeImageLocked(img)) {
         emit sendMSG2ui(QStringLiteral("[VideoRecorder] ") + tr("视频编码失败"));
     }
 
@@ -164,6 +166,8 @@ void VideoRecorder::receiveFrame2Record(QSharedPointer<QImage> img)
         emit recordingDurationUpdate(segmentSec, totalSec);
         lastDurationUpdateMs_ = lastPtsMs_;
     }
+
+    emit frameConsumed();
 }
 
 // ========== 路径生成 ==========
@@ -429,6 +433,9 @@ bool VideoRecorder::openEncoderLockedForImage(const QImage &img)
 
     codecCtx_->gop_size = 25;  // 每 25 帧一个 I 帧（降低 CPU 负荷，防止长时降频）
     codecCtx_->max_b_frames = 0;
+    // 限制 libx264 线程数：默认 auto 在高核数机器上会为每路分配大量线程池内存
+    // （实测 2 路录像启动瞬间工作集约 1.5GB），4 线程足以编码 1080p25 veryfast。
+    codecCtx_->thread_count = 4;
 
     if (codecCtx_->codec_id == AV_CODEC_ID_H264) {
         av_opt_set(codecCtx_->priv_data, "preset", "veryfast", 0);

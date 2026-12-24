@@ -725,3 +725,149 @@ constexpr int CAMERA_FPS = 25;
 **风险点：** 无
 
 ---
+
+
+---
+
+### [2026-12-23] 上位机帧链路/录像/RTSP 稳定性优化
+**修改目标：** 解决长期运行/多相机/录像场景下帧率跌落（15–20 fps）、录像积压与 RTSP 重连抖动，并补齐现场诊断日志。
+
+**修改：**
+- `ZoomPanImageView.h`：`setImage` 由每帧 8MB 深拷贝改为 QImage 隐式共享浅引用（调用方保证帧在引用期间不可变），隐藏时不再 `update()`。
+- `rtspviewerqt.h/.cpp`：
+  - `takeLatestFrameIfNew()` 返回 `QImage` 浅拷贝，取走后释放 viewer 引用；
+  - 帧池选槽改为 `QImage::isDetached()` 校验，跳过被 UI/录像引用的槽，避免覆盖正在读取的帧；
+  - `latency` 300ms → 800ms（允许 500–2000ms）；`protocols=udp+tcp`、`timeout` 3s → 5s、`wait_playing_or_fail` 2s → 4s；
+  - 连续失败/无帧时指数退避重连（200ms 起，上限 5s，收到帧恢复 200ms）。
+- `cameraview.h/.cpp`：
+  - 显示 overlay 缓冲改为 3 槽 `QSharedPointer<QImage>` 池 + `isDetached()` 校验，稳态零分配；
+  - 录像缓冲改为 3 槽复用池，并用 `recInFlight_` 限制在途帧数 ≤2，录像线程落后时丢帧，杜绝 8MB/帧无限积压；
+  - 不可见视图跳过显示推送；拉帧定时器稳态最小间隔 16ms → 8ms；时间戳字符串按秒缓存；
+  - `[GST]` 错误/警告/无帧/重连日志写入 `runtime.log`；帧率低于 20 时每 5s 输出 `[FPS-LOW]`。
+- `videorecorder.h/.cpp`：新增 `frameConsumed` 信号（所有提前返回路径均发送）；`receiveFrame2Record/Save` 改为 `QImage` 值传递（浅拷贝）；libx264 `thread_count=4`，限制高核数机器线程池内存。
+- `mainwindow.h/.cpp`：单相机路径同步改用 `QImage` 浅传递与 overlay 池；拉帧稳态最小间隔 8ms；`deviceOnline` 改为按心跳判定，视频状态单独展示。
+- `udpserver.h`：设备心跳超时 15s → 30s。
+- `main.cpp`：`fileLogHandler` 增加 `QMutex`，避免多线程并发写日志丢行/重复行。
+
+**涉及文件：** `ZoomPanImageView.h`、`rtspviewerqt.h`、`rtspviewerqt.cpp`、`cameraview.h`、`cameraview.cpp`、`videorecorder.h`、`videorecorder.cpp`、`mainwindow.h`、`mainwindow.cpp`、`udpserver.h`、`main.cpp`
+
+**编译结果：** 通过（MSVC2019 + Qt 5.15.2 Release，`build_msvc.bat`，`BUILD_EXIT=0`）。
+
+**运行验证：**
+- 新 RTSP 参数（`protocols=udp+tcp latency=800 timeout=5000000`）实测 25.1 fps。
+- 上位机接入 2 台相机：界面 26 fps，CPU 约 0.14 核，工作集约 284MB。
+- 2 路同时录像 20s：各 508 帧、25.0 fps；录像启动瞬间工作集由约 1547MB 降至约 646MB（限制 x264 线程后），停止后回落约 330MB。
+
+**QC：**
+- 对象生命周期：新增缓冲均为 `QSharedPointer<QImage>` 成员，随 `CameraView`/`MainWindow` 析构释放；无裸 new。
+- 悬空/残留引用：帧池/overlay 池/录像池通过 `QImage::isDetached()` 判断共享状态，不复用被引用槽；`frameConsumed` 连接以 `CameraView` 为上下文，随对象销毁自动断开。
+- 信号槽：`frameConsumed` 在录像线程发出、主线程消费，仅操作原子计数；所有 `receiveFrame2Record` 返回路径均发送，计数平衡。
+- 热路径分配：显示/录像稳态复用池，消除每帧 8MB 深拷贝和 `QImage::create`；仅三槽都被引用时降级分配。
+- 系统资源：无新增定时器/线程/句柄；重连退避仅改变 sleep 时长；日志锁为进程内静态互斥。
+- 反复操作：录像在途上限 2，录像线程落后自动丢帧；池槽随视图更新释放后可复用，推演反复开关不增长。
+- 未改动相机码流、显示裁剪与录像分辨率/编码格式。
+
+**风险点：**
+- `ZoomPanImageView::setImage` 浅引用依赖调用方保证帧不可变；新增路径均通过 `isDetached()` 检查，后续新增调用方需遵守。
+- 录像线程落后时主动丢帧（实时性优先），极端低性能机器上录像帧率可能低于 25fps。
+- 下位机 RTSP 服务“新客户端抢占旧客户端”为多机上位的根因，本次仅优化上位机重连退避/日志，未修改下位机，仍需在下位机修复多客户端支持。
+
+
+---
+
+### [2026-12-23] 版本号升级至 V4.5.12 + 产品配套软件文件夹同步（main / SMD）
+**修改目标：** 升级版本号，将最新优化后的上位机分别同步到产品配套手册的渊视版和 SMD 客户版软件文件夹，并保持各自客户品牌。
+
+**修改：**
+- `qml/Main.qml`：主版本标题栏 `Deep Version Tech  V4.5.11` → `Deep Version Tech  V4.5.12`。
+- 主版本（渊视品牌）编译并同步到 `产品配套手册/YS-TurbidWaterCamera-V4.5.11/SPW_cameraControlSystem.exe`。
+- SMD 客户版本使用当前 main 优化代码，以 SMD 品牌资源编译：`RC_ICONS=SMD.ico`、`release/icons/current/Slogo.png` 为 SMD logo、`Main.qml` 标题栏 `SMD  V4.5.12`、logo 宽高比 1436/919；编译后同步到 `产品配套手册/YS-TurbidWaterCamera-V4.5.10-SMD/SPW_cameraControlSystem.exe`。
+- 两个文件夹的 `README_运行前必看.txt` 版本号更新为 V4.5.12。
+- 保留各自品牌资源：V4.5.11 文件夹保持渊视绿色 V 标（`Slogo.png` / `Slogo.ico`）；SMD 文件夹保持 SMD 蓝色 logo（`Slogo.png` / `Slogo.ico` / `SMD.ico` / `smd.png`）。
+- 清理目标文件夹中的 `SPW_cameraControlSystem.lock` 和测试产生的临时日志/缓存。
+
+**涉及文件：** `qml/Main.qml`、`CLAUDE.md`；目标目录 `YS-TurbidWaterCamera-V4.5.11`、`YS-TurbidWaterCamera-V4.5.10-SMD`（仅替换 exe 与 README 版本号）
+
+**编译结果：** 通过（MSVC2019 + Qt 5.15.2 Release，main 版与 SMD 品牌版均 `BUILD_EXIT=0`）。
+
+**运行验证：**
+- `YS-TurbidWaterCamera-V4.5.11` 启动：标题栏 `Deep Version Tech  V4.5.12` + 渊视 logo，2 路相机显示 26 fps。
+- `YS-TurbidWaterCamera-V4.5.10-SMD` 启动：标题栏 `SMD  V4.5.12` + SMD logo，正常连接相机。
+- 两个文件夹原有 logo 文件哈希校验未变，品牌未被互相覆盖。
+
+**QC：**
+- 仅替换 exe 和 README 文本，未改动两个文件夹的图标/logo、运行库与 GStreamer 文件。
+- SMD 版本通过临时品牌替换编译后已恢复 main 工作区文件，未残留 `SMD.ico` 或 SMD 版 `Slogo.png` 到 main 工作区。
+- 测试启动产生的 `SPW_cameraControlSystem.lock` 已清理，`runtime.log` 已恢复为测试前内容。
+
+**风险点：**
+- 本次只同步了软件文件夹，未重新生成对应 `.zip` 压缩包。
+- 文件夹名仍为 `YS-TurbidWaterCamera-V4.5.11` / `YS-TurbidWaterCamera-V4.5.10-SMD`，内部版本已是 V4.5.12。
+- SMD 分支在 git 中尚未合入本次 main 优化与 V4.5.12（本次 SMD exe 由 main 工作区临时切换 SMD 品牌资源编译生成），后续如需在 SMD 分支继续开发需同步合并。
+
+---
+
+### [2026-12-24] 上位机网络看门狗与自动恢复优化
+**修改目标：** 补齐复杂网络下上位机的自愈能力：RTSP 线程卡死看门狗、UDP socket 自愈、心跳超时不再删除相机、设备 IP 变化自动刷新 RTSP 地址。
+
+**修改：**
+- `rtspviewerqt.h/.cpp`：新增线程活动时间戳 `lastActivityMs_`（拉流循环每 40ms 刷新、重连退避后刷新），提供 `lastActivityMs()` 供外部判断线程是否卡死。
+- `cameraview.h/.cpp`：
+  - 保存当前 `rtspUrl_`，新增 `rtspUrl()`、`setDeviceOffline/isDeviceOffline`。
+  - 新增 `healthTimer_`（5 秒周期）和 `onHealthCheck()`：viewer 线程未运行或活动时间超过 15 秒未刷新时调用 `restartViewer()` 异步回收旧线程并重建 viewer（5 秒节流）；`connectToCamera` 复用 `startViewer()`。
+- `cameramanager.h/.cpp`：
+  - 新增 `offlineSns_`；`onDeviceOffline` 不再 `removeCamera`，仅标记离线、通知断开并保留 CameraView/viewer 自动重连。
+  - `onDeviceDiscovered`：设备重新上线、IP/URL 变化或连接已断开时自动重建 RTSP 连接并清除离线标记。
+- `udpserver.h/.cpp`：新增 `socketCheckTimer_`（5 秒）和 `checkSocketHealth()`，发现发现/心跳 socket 非 `BoundState` 时自动重新绑定；绑定失败时保留定时器持续重试，`stop()` 同步停表。
+- `translations/app_{zh_CN,en_US,ko_KR,nl_NL}.ts`：新增“设备 [%1] 心跳超时，已标记离线，保留自动重连”条目。
+
+**涉及文件：** `rtspviewerqt.h`、`rtspviewerqt.cpp`、`cameraview.h`、`cameraview.cpp`、`cameramanager.h`、`cameramanager.cpp`、`udpserver.h`、`udpserver.cpp`、四个 `.ts`、`CLAUDE.md`
+
+**编译结果：** 通过（MSVC2019 + Qt 5.15.2 Release，`build_msvc.bat`，`BUILD_EXIT=0`；lrelease 四语言各 176 条 finished）。
+
+**运行验证：**
+- 新 exe 启动后自动发现相机 `YSTech-264100281` 并拉流，下位机侧 25–26fps、`dropped=0`、`rtsp=OK`。
+- 对下位机进程 `SIGSTOP` 35 秒模拟失联：上位机日志出现 `Device timeout`、`CameraManager Device offline`、`Camera disconnected`，未出现 `Camera removed`（相机保留在列表）。
+- `SIGCONT` 恢复下位机后：上位机自动 `connectToCamera` 重建 RTSP，`Active streaming count changed: 1`，下位机恢复 25–26fps。
+- 全程无 `VIEWER-WATCHDOG` 误触发、无 `FPS-LOW`。
+
+**QC：**
+- 对象生命周期：`healthTimer_`、`socketCheckTimer_` 均以对象为父；旧 viewer 沿用异步 detach + `finished→deleteLater` 回收；`offlineSns_` 在 `removeCamera`/发现时清理。
+- 信号槽：viewer 日志 lambda 以 `CameraView` 为上下文，重建时断开旧 viewer 到本对象的连接；所有新定时器连接以 `this` 为上下文，随对象销毁自动断开。
+- 热路径：看门狗每 5 秒执行一次，仅读取原子时间戳和线程状态，无堆分配，不在帧回调中。
+- 系统资源：无新增线程常驻（仅在卡死时重建 viewer）；socket 重绑定先 `stop()` 清理旧 socket 再创建，避免句柄泄漏。
+- 反复操作推演：viewer 卡死重建有 5 秒节流；socket 健康检查仅在异常时重绑；心跳超时保留相机后重复离线/上线走同一套 connectToCamera 清理路径，对象数不增长。
+- 未做：UDP socket 强制失效与 viewer 线程人为卡死的注入测试（代码路径审查通过，未做破坏性注入）。
+
+**风险点：**
+- 心跳超时不再删除相机：设备真正移除后，相机窗口会保留为离线状态，直到程序关闭或手动处理（暂无手动删除 UI）。
+- 新日志文本的翻译已加入 `.ts` 并编译进程序；其它运行日志仍为英文/原文。
+- 本次未提交、未推送；下位机看门狗已恢复并编译运行，下位机代码未再推送。
+
+---
+
+### [2026-12-24] 版本号升级：上位机 V4.5.13 / 下位机 3.7.5 + 发布包同步
+**修改目标：** 升级上下位机版本号，提交推送代码，并同步更新上位机主品牌与 SMD 品牌发布包。
+
+**修改：**
+- `qml/Main.qml`：标题栏版本号 `V4.5.12` → `V4.5.13`。
+- 下位机 `version.h`：`APP_VERSION` `3.7.4` → `3.7.5`（`maincontrol.cpp` 已恢复 RTSP 看门狗并保持相机 SN `264100281`）。
+- 发布包（产品配套手册目录）：
+  - 新建 `YS-TurbidWaterCamera-V4.5.13` 文件夹与 `YS-TurbidWaterCamera-V4.5.13.zip`（主品牌，渊视 logo）。
+  - 使用 SMD 品牌资源临时编译（`SMD.ico`、SMD `Slogo.png`、`Main.qml` 标题 `SMD  V4.5.13`、logo 宽高比 `1436/919`），新建 `YS-TurbidWaterCamera-V4.5.13-SMD` 文件夹与 `YS-TurbidWaterCamera-V4.5.13-SMD.zip`。
+  - 两个 README 版本号更新为 V4.5.13，清理 lock/logs；主工作区品牌文件已恢复。
+
+**涉及文件：** 上位机 `qml/Main.qml`、`CLAUDE.md` 及本次上位机优化全部源码/翻译文件；下位机 `version.h`；发布包目录两个 V4.5.13 文件夹与 zip。
+
+**编译结果：** 上位机 `build_msvc.bat` 通过（主品牌与 SMD 品牌均构建成功，主 exe 约 1.2MB，SMD exe 约 2.5MB）；下位机 `make -j4` 通过（源码与影子构建目录）。
+
+**运行验证：** 上位机 V4.5.13 主版本此前已实测拉流 25–26fps、心跳失联 35 秒保留相机并自动重连；本次仅改版本号与打包，未重复破坏性测试。
+
+**QC：**
+- 发布包仅替换 exe/README，清理 lock/logs，未改动运行库/GStreamer 文件。
+- SMD 临时品牌替换后已恢复 `SPW_cameraControlSystem.pro`、`qml/Main.qml`、`release/icons/current/Slogo.png`，删除临时 `SMD.ico`；主 exe 已强制重建资源，避免残留 SMD logo。
+- 压缩包使用 Python zipfile 生成，UTF-8 文件名、正斜杠路径，条目不含 logs/lock。
+
+**风险点：**
+- 未重新做全新电脑解压启动测试（包结构沿用 V4.5.12）。
+- 下位机本次仅改版本号并推送；相机 SN 仍按当前 `264100281` 配置。

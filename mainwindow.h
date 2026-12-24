@@ -44,8 +44,8 @@ protected:
     bool eventFilter(QObject* obj, QEvent* event) override;
 
 signals:
-    void sendFrame2Record(QSharedPointer<QImage> img);
-    void sendFrame2Capture(QSharedPointer<QImage> img);
+    void sendFrame2Record(QImage img);
+    void sendFrame2Capture(QImage img);
     void startRecord();
     void stopRecord();
     qint64 sendCameraExporeGain(const QString& sn, int exposureUs, double gainDb);
@@ -118,8 +118,7 @@ private:
     MultiCameraLayoutManager* layoutMgr_ = nullptr;
     MultiCameraVideoGrid* videoGrid_ = nullptr;
 
-    // overlay 复用缓冲区（避免每帧分配 8-16MB 导致长时内存碎片化）
-    // 3 槽：防止 update() 异步 paint 仍在读某槽时被下一帧 memcpy 覆盖
-    QImage overlayDispBuf_[3];              // 显示 overlay 三缓冲
+    // overlay 复用缓冲池（QSharedPointer + QImage::isDetached 校验，避免每帧分配/覆盖正在绘制的帧）
+    QSharedPointer<QImage> overlayDispBuf_[3];
     int    overlayDispIdx_ = 0;
 };

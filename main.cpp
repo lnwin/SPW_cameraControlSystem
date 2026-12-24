@@ -28,11 +28,14 @@
 // ---------- 文件日志 ----------
 #include <QDateTime>
 #include <QTextStream>
+#include <QMutex>
 static QFile* g_logFile = nullptr;
+static QMutex g_logMutex;
 static void fileLogHandler(QtMsgType type, const QMessageLogContext&, const QString& msg)
 {
     if (!g_logFile || !g_logFile->isOpen()) return;
     const char* lv = (type==QtDebugMsg)?"D":(type==QtInfoMsg)?"I":(type==QtWarningMsg)?"W":"E";
+    QMutexLocker lk(&g_logMutex);   // 多线程（拉流/录像/UI）并发写日志时保证行完整
     QTextStream(g_logFile)
         << QDateTime::currentDateTime().toString("MM-dd hh:mm:ss.zzz ")
         << "[" << lv << "] " << msg << "\n";

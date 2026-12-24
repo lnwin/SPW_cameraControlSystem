@@ -8,6 +8,7 @@
 #include <QJsonObject>
 #include <QJsonDocument>
 #include <QTimer>
+#include <QAbstractSocket>
 
 #ifdef Q_OS_WIN
 #include <winsock2.h>              // must be before <windows.h>
@@ -40,6 +41,11 @@ UdpDeviceManager::UdpDeviceManager(QObject* parent)
     timeoutCheckTimer_ = new QTimer(this);
     connect(timeoutCheckTimer_, &QTimer::timeout, this, &UdpDeviceManager::checkDeviceTimeout);
     timeoutCheckTimer_->setInterval(5000);  // 每5秒检查一次
+
+    // socket 健康检查定时器：绑定失效/异常断开时自动重新绑定
+    socketCheckTimer_ = new QTimer(this);
+    connect(socketCheckTimer_, &QTimer::timeout, this, &UdpDeviceManager::checkSocketHealth);
+    socketCheckTimer_->setInterval(5000);
 }
 
 // -------------------- start/stop --------------------
@@ -64,6 +70,7 @@ bool UdpDeviceManager::start(quint16 discoverPort, quint16 heartbeatPort)
     if (!ok1) {
         sock_->deleteLater();
         sock_ = nullptr;
+        if (socketCheckTimer_ && !socketCheckTimer_->isActive()) socketCheckTimer_->start();
         return false;
     }
 
@@ -88,6 +95,7 @@ bool UdpDeviceManager::start(quint16 discoverPort, quint16 heartbeatPort)
 
         sockHb_->deleteLater();
         sockHb_ = nullptr;
+        if (socketCheckTimer_ && !socketCheckTimer_->isActive()) socketCheckTimer_->start();
         return false;
     }
 
@@ -95,6 +103,7 @@ bool UdpDeviceManager::start(quint16 discoverPort, quint16 heartbeatPort)
 
     // 启动设备超时检查定时器
     timeoutCheckTimer_->start();
+    if (socketCheckTimer_ && !socketCheckTimer_->isActive()) socketCheckTimer_->start();
 
     return true;
 }
@@ -104,6 +113,9 @@ void UdpDeviceManager::stop()
     // 停止超时检查定时器
     if (timeoutCheckTimer_) {
         timeoutCheckTimer_->stop();
+    }
+    if (socketCheckTimer_) {
+        socketCheckTimer_->stop();
     }
 
     auto closeDel = [](QUdpSocket*& s){
@@ -417,6 +429,21 @@ void UdpDeviceManager::checkDeviceTimeout()
         emit logLine(QString("[UDP-Mgr] Device removed from list: %1").arg(sn));
         emit snOffline(sn);
     }
+}
+
+void UdpDeviceManager::checkSocketHealth()
+{
+    const bool discOk = sock_ && sock_->state() == QAbstractSocket::BoundState;
+    const bool hbOk   = sockHb_ && sockHb_->state() == QAbstractSocket::BoundState;
+    if (discOk && hbOk) return;
+
+    const quint16 dp = listenPort_ ? listenPort_ : 7777;
+    const quint16 hp = hbPort_ ? hbPort_ : 8888;
+    emit logLine(QString("[UDP-Mgr] socket unhealthy (disc=%1 hb=%2), rebinding %3/%4")
+                 .arg(discOk ? "ok" : "down")
+                 .arg(hbOk ? "ok" : "down")
+                 .arg(dp).arg(hp));
+    start(dp, hp);
 }
 
 // -------------------- commands --------------------

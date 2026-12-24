@@ -88,4 +88,7 @@ private:
 
     // 已警告的设备集合（避免重复弹窗）
     QSet<QString> warnedDevices_;
+
+    // 心跳超时离线但仍保留 CameraView 自动重连的相机
+    QSet<QString> offlineSns_;
 };

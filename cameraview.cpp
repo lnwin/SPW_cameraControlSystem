@@ -30,8 +30,15 @@ static void applyOverlayInto(QImage& dst, const QImage& src, const QString& topT
     static const QFontMetrics fm(font);
     p.setFont(font);
     const int pad = 6;
-    const QString line = QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm:ss")
-                       + (topText.isEmpty() ? "" : "  " + topText);
+    static qint64 lastSec = -1;
+    static QString tsText;
+    const qint64 sec = QDateTime::currentSecsSinceEpoch();
+    if (sec != lastSec) {
+        lastSec = sec;
+        tsText = QDateTime::fromSecsSinceEpoch(sec).toString("yyyy-MM-dd HH:mm:ss");
+    }
+    const QString line = tsText
+                       + (topText.isEmpty() ? QString() : QStringLiteral("  ") + topText);
     const int w = fm.horizontalAdvance(line) + pad * 2;
     const int h = fm.height() + pad * 2;
     const QRect bg((dst.width() - w) / 2, 6, w, h);
@@ -66,6 +73,12 @@ CameraView::CameraView(const QString& sn, QWidget* parentWidget, QObject* parent
     pullTimer_->setSingleShot(true);
     connect(pullTimer_, &QTimer::timeout, this, &CameraView::onPullFrame);
 
+    // RTSP 线程存活看门狗：定期检查 viewer 线程是否卡死，卡死则异步重建
+    healthTimer_ = new QTimer(this);
+    healthTimer_->setInterval(5000);
+    connect(healthTimer_, &QTimer::timeout, this, &CameraView::onHealthCheck);
+    healthTimer_->start();
+
     // 连接录像信号
     connect(recorder_, &VideoRecorder::recordingStarted, this, [this](const QString& path){
         isRecording_ = true;
@@ -78,6 +91,10 @@ CameraView::CameraView(const QString& sn, QWidget* parentWidget, QObject* parent
         // 不要在这里发送 logMessage，CameraManager 会转发 recordingStopped 信号
     });
     connect(recorder_, &VideoRecorder::recordingDurationUpdate, this, &CameraView::recordingDurationUpdate);
+    connect(recorder_, &VideoRecorder::frameConsumed, this, [this](){
+        // 录像线程处理完一帧（含提前返回），释放一个在途名额
+        recInFlight_.fetchAndSubOrdered(1);
+    });
     connect(recorder_, &VideoRecorder::snapshotSaved, this, [this](const QString& path){
         emit snapshotSaved(path);
         // 不要在这里发送 logMessage，CameraManager 会转发 snapshotSaved 信号
@@ -87,6 +104,8 @@ CameraView::CameraView(const QString& sn, QWidget* parentWidget, QObject* parent
 CameraView::~CameraView()
 {
     qDebug() << "[CameraView] Destructor called for SN:" << sn_;
+
+    if (healthTimer_) healthTimer_->stop();
 
     // *** 关键修复：先断开所有信号连接，避免在析构时触发信号导致崩溃 ***
     QObject::disconnect(this, nullptr, nullptr, nullptr);
@@ -163,24 +182,85 @@ CameraView::~CameraView()
 
 void CameraView::connectToCamera(const QString& rtspUrl)
 {
+    rtspUrl_ = rtspUrl;
+    deviceOffline_ = false;
     if (connected_) {
         disconnect();
     }
 
-    viewer_ = new RtspViewerQt(this);
-    viewer_->setLatencyMs(300);
-    viewer_->setUrl(rtspUrl);
-
-    connect(viewer_, &RtspViewerQt::logLine, this, [this](const QString& msg){
-        emit logMessage(sn_, msg);
-    });
-
-    viewer_->start();
+    startViewer(rtspUrl);
     connected_ = true;
     startPullTimer();
 
     emit this->connected();
     emit logMessage(sn_, QString("Connecting to %1").arg(rtspUrl));
+}
+
+void CameraView::startViewer(const QString& rtspUrl)
+{
+    viewer_ = new RtspViewerQt(this);
+    viewer_->setLatencyMs(800);
+    viewer_->setUrl(rtspUrl);
+
+    connect(viewer_, &RtspViewerQt::logLine, this, [this](const QString& msg){
+        // 多相机模式下 UI 日志会过滤 [GST]；关键 RTSP 诊断单独写入 runtime.log
+        if (msg.contains("[GST]") &&
+            (msg.contains("[ERR]") || msg.contains("[WRN]") || msg.contains("no samples")
+             || msg.contains("failed") || msg.contains("EOS") || msg.contains("reconnect"))) {
+            qWarning().noquote() << "[GST][" << sn_ << "]" << msg;
+        }
+        emit logMessage(sn_, msg);
+    });
+
+    viewer_->start();
+}
+
+void CameraView::restartViewer(const QString& reason)
+{
+    if (!connected_ || rtspUrl_.isEmpty()) return;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (lastViewerRestartMs_ > 0 && now - lastViewerRestartMs_ < 5000) return;
+    lastViewerRestartMs_ = now;
+
+    qWarning().noquote() << "[VIEWER-WATCHDOG]" << sn_ << reason;
+    emit logMessage(sn_, QString("[VIEWER-WATCHDOG] %1, restarting RTSP viewer").arg(reason));
+
+    stopPullTimer();
+
+    // 异步回收旧 viewer，避免阻塞 UI 线程（与 disconnect 相同的回收方式）
+    RtspViewerQt* oldViewer = viewer_;
+    viewer_ = nullptr;
+    if (oldViewer) {
+        QObject::disconnect(oldViewer, nullptr, this, nullptr);
+        oldViewer->setParent(nullptr);
+        QObject::connect(oldViewer, &QThread::finished, oldViewer, &QObject::deleteLater);
+        oldViewer->stop();
+        if (!oldViewer->isRunning()) {
+            oldViewer->deleteLater();
+        }
+    }
+
+    startViewer(rtspUrl_);
+    connected_ = true;
+    startPullTimer();
+}
+
+void CameraView::onHealthCheck()
+{
+    if (!connected_ || !viewer_) return;
+
+    if (!viewer_->isRunning()) {
+        restartViewer("RTSP viewer thread not running");
+        return;
+    }
+
+    const qint64 act = viewer_->lastActivityMs();
+    if (act > 0) {
+        const qint64 stalled = QDateTime::currentMSecsSinceEpoch() - act;
+        if (stalled > 15000) {
+            restartViewer(QString("RTSP viewer thread stalled %1ms").arg(stalled));
+        }
+    }
 }
 
 void CameraView::disconnect()
@@ -274,6 +354,38 @@ void CameraView::stopPullTimer()
     noFrameStreak_ = 0;
 }
 
+QSharedPointer<QImage> CameraView::acquireOverlayBuf(const QImage& src)
+{
+    for (int i = 0; i < 3; ++i) {
+        const int idx = (overlayDispIdx_ + i) % 3;
+        auto& slot = overlayDispBuf_[idx];
+        if (!slot || slot->size() != src.size() || slot->format() != src.format())
+            slot = QSharedPointer<QImage>::create(src.size(), src.format());
+        if (slot->isDetached()) {   // 像素数据未被任何视图/消费者共享，可安全写入
+            overlayDispIdx_ = (idx + 1) % 3;
+            return slot;
+        }
+    }
+    // 三个槽都仍被视图引用（极少见）：临时分配，绝不覆盖正在绘制的帧
+    overlayDispIdx_ = (overlayDispIdx_ + 1) % 3;
+    return QSharedPointer<QImage>::create(src.size(), src.format());
+}
+
+QSharedPointer<QImage> CameraView::acquireRecordBuf(const QImage& src)
+{
+    for (int i = 0; i < 3; ++i) {
+        const int idx = (recordBufIdx_ + i) % 3;
+        auto& slot = recordBuf_[idx];
+        if (!slot || slot->size() != src.size() || slot->format() != src.format())
+            slot = QSharedPointer<QImage>::create(src.size(), src.format());
+        if (slot->isDetached()) {
+            recordBufIdx_ = (idx + 1) % 3;
+            return slot;
+        }
+    }
+    return {};   // 3 个录像缓冲都在途：调用方丢弃本帧
+}
+
 void CameraView::onPullFrame()
 {
     if (!viewer_ || !connected_) {
@@ -281,8 +393,8 @@ void CameraView::onPullFrame()
         return;
     }
 
-    QSharedPointer<QImage> img = viewer_->takeLatestFrameIfNew();
-    if (img && !img->isNull()) {
+    QImage img = viewer_->takeLatestFrameIfNew();
+    if (!img.isNull()) {
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
         lastNewFrameMs_ = now;
         lastFrameMs_ = now;
@@ -297,47 +409,67 @@ void CameraView::onPullFrame()
             fpsFrameCount_ = 0;
             fpsWindowStart_ = now;
             emit fpsUpdated(lastFps_);
+            if (lastFps_ > 0 && lastFps_ < 20 && (now - lastLowFpsWarnMs_) > 5000) {
+                lastLowFpsWarnMs_ = now;
+                qWarning().noquote() << "[FPS-LOW]" << sn_ << "fps=" << lastFps_;
+            }
         }
 
         // 清理已销毁的额外视图（独立窗口关闭后 QPointer 变空），避免列表长期累积
         if (!extraViews_.isEmpty()) extraViews_.removeAll(QPointer<ZoomPanImageView>());
 
-        // 显示
-        if (view_ && overlayEnabled_) {
-            QImage& disp = overlayDispBuf_[overlayDispIdx_];
-            overlayDispIdx_ = (overlayDispIdx_ + 1) % 3;
-            applyOverlayInto(disp, *img, overlayTopText_);
-            view_->setImage(disp);
-            for (const QPointer<ZoomPanImageView>& ev : extraViews_) if (ev) ev->setImage(disp);
-        } else if (view_) {
-            view_->setImage(*img);
-            for (const QPointer<ZoomPanImageView>& ev : extraViews_) if (ev) ev->setImage(*img);
+        // 显示（浅引用 QImage，仅在可见时推送；缓冲池保证写入的槽未被引用）
+        bool anyVisible = (view_ && view_->isVisible());
+        if (!anyVisible) {
+            for (const QPointer<ZoomPanImageView>& ev : extraViews_)
+                if (ev && ev->isVisible()) { anyVisible = true; break; }
+        }
+        if (anyVisible && overlayEnabled_) {
+            QSharedPointer<QImage> disp = acquireOverlayBuf(img);
+            applyOverlayInto(*disp, img, overlayTopText_);
+            if (view_ && view_->isVisible()) view_->setImage(*disp);
+            for (const QPointer<ZoomPanImageView>& ev : extraViews_)
+                if (ev && ev->isVisible()) ev->setImage(*disp);
+        } else if (anyVisible) {
+            if (view_ && view_->isVisible()) view_->setImage(img);
+            for (const QPointer<ZoomPanImageView>& ev : extraViews_)
+                if (ev && ev->isVisible()) ev->setImage(img);
         }
 
-        // 录像
+        // 录像：限制在途帧数（最多 2 帧），录像线程落后时丢帧，避免事件队列与内存无限增长
         if (isRecording_ && recorder_) {
-            QSharedPointer<QImage> recImg;
-            if (overlayEnabled_) {
-                recImg = QSharedPointer<QImage>::create();
-                applyOverlayInto(*recImg, *img, overlayTopText_);
+            if (recInFlight_.loadAcquire() >= 2) {
+                // 录像线程落后，丢弃本帧（实时性优先）
             } else {
-                recImg = img;
+                QImage recImg;
+                if (overlayEnabled_) {
+                    QSharedPointer<QImage> buf = acquireRecordBuf(img);
+                    if (buf) {
+                        applyOverlayInto(*buf, img, overlayTopText_);
+                        recImg = *buf;   // 浅拷贝；buf 槽在 recImg 释放前保持非 detached
+                    }
+                } else {
+                    recImg = img;        // 浅拷贝；viewer 帧池槽保持被引用
+                }
+                if (!recImg.isNull()) {
+                    recInFlight_.fetchAndAddOrdered(1);
+                    QMetaObject::invokeMethod(recorder_, "receiveFrame2Record", Qt::QueuedConnection,
+                                              Q_ARG(QImage, recImg));
+                }
             }
-            QMetaObject::invokeMethod(recorder_, "receiveFrame2Record", Qt::QueuedConnection,
-                                      Q_ARG(QSharedPointer<QImage>, recImg));
         }
 
         // 截图
         if (pendingSnapshot_ && recorder_) {
-            QSharedPointer<QImage> snapImg;
+            QImage snapImg;
             if (overlayEnabled_) {
-                snapImg = QSharedPointer<QImage>::create();
-                applyOverlayInto(*snapImg, *img, overlayTopText_);
+                snapImg = QImage(img.size(), img.format());
+                applyOverlayInto(snapImg, img, overlayTopText_);
             } else {
                 snapImg = img;
             }
             QMetaObject::invokeMethod(recorder_, "receiveFrame2Save", Qt::QueuedConnection,
-                                      Q_ARG(QSharedPointer<QImage>, snapImg));
+                                      Q_ARG(QImage, snapImg));
             pendingSnapshot_ = false;
         }
     } else {
@@ -346,6 +478,6 @@ void CameraView::onPullFrame()
 
     const int nextMs = (lastNewFrameMs_ == 0)
                      ? qMin(calcNextPullIntervalMs(noFrameStreak_), 8)
-                     : qMax(calcNextPullIntervalMs(noFrameStreak_), 16);
+                     : qMax(calcNextPullIntervalMs(noFrameStreak_), 8);
     pullTimer_->start(nextMs);
 }

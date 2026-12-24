@@ -204,6 +204,7 @@
     <message><source>未知</source><translation>未知</translation></message>
     <message><source>[网段警告] %1</source><translation>[网段警告] %1</translation></message>
     <message><source>设备 [%1] 已离线，已从列表中移除</source><translation>设备 [%1] 已离线，已从列表中移除</translation></message>
+    <message><source>设备 [%1] 心跳超时，已标记离线，保留自动重连</source><translation>设备 [%1] 心跳超时，已标记离线，保留自动重连</translation></message>
 </context>
 <context>
     <name>VideoRecorder</name>

@@ -13,6 +13,7 @@
 #include "rtspviewerqt.h"
 
 #include <QElapsedTimer>
+#include <QDateTime>
 #include <QThread>
 #include <QDebug>
 #include <cstring>
@@ -149,8 +150,8 @@ static const char* kPreDecodeQueue =
 static QString build_hw_d3d11_pipeline_udp(const QString& url, int latencyMs)
 {
     return QString(
-               "rtspsrc name=src location=%1 protocols=udp latency=%2 buffer-mode=auto "
-               "udp-buffer-size=%3 do-retransmission=false drop-on-latency=%4 timeout=3000000 "
+               "rtspsrc name=src location=%1 protocols=udp+tcp latency=%2 buffer-mode=auto "
+               "udp-buffer-size=%3 do-retransmission=false drop-on-latency=%4 timeout=5000000 "
                "src. ! %5 "
                "! rtph264depay "
                "! h264parse "
@@ -173,8 +174,8 @@ static QString build_hw_d3d11_pipeline_udp(const QString& url, int latencyMs)
 static QString build_sw_pipeline_udp(const QString& url, int latencyMs, const char* decoder)
 {
     return QString(
-               "rtspsrc name=src location=%1 protocols=udp latency=%2 buffer-mode=auto "
-               "udp-buffer-size=%3 do-retransmission=false drop-on-latency=%4 timeout=3000000 "
+               "rtspsrc name=src location=%1 protocols=udp+tcp latency=%2 buffer-mode=auto "
+               "udp-buffer-size=%3 do-retransmission=false drop-on-latency=%4 timeout=5000000 "
                "src. ! %5 "
                "! rtph264depay "
                "! h264parse "
@@ -196,8 +197,8 @@ static QString build_sw_pipeline_udp(const QString& url, int latencyMs, const ch
 static QString build_fallback_decodebin_udp(const QString& url, int latencyMs)
 {
     return QString(
-               "rtspsrc name=src location=%1 protocols=udp latency=%2 buffer-mode=auto "
-               "udp-buffer-size=%3 do-retransmission=false drop-on-latency=%4 timeout=3000000 "
+               "rtspsrc name=src location=%1 protocols=udp+tcp latency=%2 buffer-mode=auto "
+               "udp-buffer-size=%3 do-retransmission=false drop-on-latency=%4 timeout=5000000 "
                "src. ! %5 "
                "! decodebin "
                "! videoconvert "
@@ -300,7 +301,7 @@ void RtspViewerQt::stop()
     requestInterruption();
 }
 
-QSharedPointer<QImage> RtspViewerQt::takeLatestFrameIfNew()
+QImage RtspViewerQt::takeLatestFrameIfNew()
 {
     const uint64_t cur = latestSeq_.load(std::memory_order_acquire);
     const uint64_t last = takenSeq_.load(std::memory_order_acquire);
@@ -311,7 +312,9 @@ QSharedPointer<QImage> RtspViewerQt::takeLatestFrameIfNew()
     const uint64_t last2 = takenSeq_.load(std::memory_order_acquire);
     if (cur2 == 0 || cur2 == last2) return {};
     takenSeq_.store(cur2, std::memory_order_release);
-    return latest_;
+    QImage ret = latest_;              // 浅拷贝 QImage 头（共享像素）
+    latest_ = QImage();                // 释放 viewer 引用，帧池槽可尽早复用
+    return ret;
 }
 
 void RtspViewerQt::run()
@@ -323,12 +326,23 @@ void RtspViewerQt::run()
 
     stopFlag_.store(false, std::memory_order_release);
 
+    // 拉流线程活动心跳：正常循环每 40ms 刷新一次，重连退避最长 5s 刷新一次。
+    // 外部看门狗（CameraView）据此判断线程是否卡死。
+    auto touchActivity = [this]() {
+        lastActivityMs_.store(QDateTime::currentMSecsSinceEpoch(), std::memory_order_release);
+    };
+    touchActivity();
+
+    // 连续失败/无帧时指数退避重连，避免多客户端抢占场景下高频互抢
+    int reconnectDelayMs = 200;
+
 RECONNECT:
+    touchActivity();
     if (stopFlag_.load(std::memory_order_acquire) || isInterruptionRequested()) return;
 
     int latency = latencyMs_;
-    if (latency <= 0) latency = 350;
-    latency = std::clamp(latency, 300, 600);
+    if (latency <= 0) latency = 800;
+    latency = std::clamp(latency, 500, 2000);
 
     // Only loop wait-time, not media latency.
     const GstClockTime pullTimeout = 40 * GST_MSECOND;
@@ -374,7 +388,10 @@ RECONNECT:
     if (!pipeline) {
         emit logLine(QString("[GST] parse_launch failed: %1").arg(err ? qstr(err->message) : "unknown"));
         if (err) g_error_free(err);
-        QThread::msleep(200);
+        reconnectDelayMs = std::min(5000, reconnectDelayMs * 2);
+        emit logLine(QString("[GST] reconnect backoff %1ms").arg(reconnectDelayMs));
+        QThread::msleep(reconnectDelayMs);
+        touchActivity();
         goto RECONNECT;
     }
     if (err) g_error_free(err);
@@ -383,7 +400,10 @@ RECONNECT:
     if (!sinkElem) {
         emit logLine("[GST] appsink not found");
         gst_object_unref(pipeline);
-        QThread::msleep(200);
+        reconnectDelayMs = std::min(5000, reconnectDelayMs * 2);
+        emit logLine(QString("[GST] reconnect backoff %1ms").arg(reconnectDelayMs));
+        QThread::msleep(reconnectDelayMs);
+        touchActivity();
         goto RECONNECT;
     }
 
@@ -402,9 +422,11 @@ RECONNECT:
     }
 
     gst_element_set_state(pipeline, GST_STATE_PLAYING);
+    touchActivity();
 
     QString stateErr;
-    if (!wait_playing_or_fail(pipeline, 2000, stateErr, stopFlag_)) {
+    if (!wait_playing_or_fail(pipeline, 4000, stateErr, stopFlag_)) {
+        touchActivity();
         emit logLine(QString("[GST] failed to reach PLAYING: %1").arg(stateErr));
         if (stopFlag_.load(std::memory_order_acquire)) {
             gst_element_set_state(pipeline, GST_STATE_NULL);
@@ -416,7 +438,10 @@ RECONNECT:
         gst_element_set_state(pipeline, GST_STATE_NULL);
         gst_object_unref(sinkElem);
         gst_object_unref(pipeline);
-        QThread::msleep(200);
+        reconnectDelayMs = std::min(5000, reconnectDelayMs * 2);
+        emit logLine(QString("[GST] reconnect backoff %1ms").arg(reconnectDelayMs));
+        QThread::msleep(reconnectDelayMs);
+        touchActivity();
         goto RECONNECT;
     }
 
@@ -460,6 +485,7 @@ RECONNECT:
 #endif
 
     while (!stopFlag_.load(std::memory_order_acquire) && !isInterruptionRequested()) {
+        touchActivity();
 
 #ifndef QT_NO_DEBUG
         const qint64 nowAny = tWall.elapsed();
@@ -548,10 +574,24 @@ RECONNECT:
 #ifndef QT_NO_DEBUG
             QElapsedTimer tCopy; tCopy.start();
 #endif
-            // 5 槽轮转：回绕间隔约 5 帧(~200ms)，远大于 UI 读帧耗时，
-            // 消费者读取期间不会被覆盖写（无需引用计数）
-            QSharedPointer<QImage> img = pool[poolIdx];
-            poolIdx = (poolIdx + 1) % (int)pool.size();
+            // 5 槽轮转：只复用未被 latest_/UI/录像线程持有的槽，避免覆盖正在读取的帧
+            QSharedPointer<QImage> img;
+            const int nPool = (int)pool.size();
+            for (int i = 0; i < nPool; ++i) {
+                const int idx = (poolIdx + i) % nPool;
+                auto& cand = pool[idx];
+                if (cand && cand->size() == QSize(w, h)
+                    && cand->format() == QImage::Format_ARGB32
+                    && cand->isDetached()) {
+                    img = cand;
+                    poolIdx = (idx + 1) % nPool;
+                    break;
+                }
+            }
+            if (!img) {
+                // 所有槽都被消费者持有（消费者长期落后）：临时分配一帧，不覆盖正在读取的缓冲
+                img = QSharedPointer<QImage>::create(w, h, QImage::Format_ARGB32);
+            }
 
             const int dstStride = img->bytesPerLine();
             const uchar* src = reinterpret_cast<const uchar*>(map.data);
@@ -574,11 +614,14 @@ RECONNECT:
 
             {
                 std::lock_guard<std::mutex> lk(latestMtx_);
-                latest_ = img;
+                // 浅拷贝 QImage 头（共享像素，无堆分配），使帧池槽在消费者持有期间
+                // isDetached()==false，拉流线程据此跳过该槽，避免覆盖正在显示/录像的帧。
+                latest_ = *img;
                 latestSeq_.fetch_add(1, std::memory_order_release);
             }
 
             ++frames;
+            if (frames == 1) reconnectDelayMs = 200;   // 收到帧即恢复正常重连间隔
 
         } else {
             emit logLine("[GST] buffer_map failed");
@@ -659,7 +702,10 @@ RECONNECT:
     emit logLine("[GST] stopped");
 
     if (!stopFlag_.load(std::memory_order_acquire) && !isInterruptionRequested()) {
-        QThread::msleep(200);
+        reconnectDelayMs = std::min(5000, reconnectDelayMs * 2);
+        emit logLine(QString("[GST] reconnect backoff %1ms").arg(reconnectDelayMs));
+        QThread::msleep(reconnectDelayMs);
+        touchActivity();
         goto RECONNECT;
     }
 }

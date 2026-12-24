@@ -130,6 +130,7 @@ void CameraManager::addCamera(const QString& sn, const QString& rtspUrl)
     });
 
     cameras_[sn] = cam;
+    offlineSns_.remove(sn);
     emit cameraAdded(sn);
 
     // 自动建立 RTSP 连接
@@ -160,6 +161,7 @@ void CameraManager::removeCamera(const QString& sn)
 
     // 清理警告记录，允许设备重新上线后再次检测
     warnedDevices_.remove(sn);
+    offlineSns_.remove(sn);
 
     // 如果移除的是当前选中的相机，选中其他相机
     if (selectedSn_ == sn) {
@@ -288,15 +290,27 @@ void CameraManager::onDeviceDiscovered(const QString& sn)
 
     // 检查是否已经创建了该相机的 CameraView
     if (cameras_.contains(sn)) {
-        // 已存在，检查连接状态
         CameraView* cam = cameras_[sn];
-        if (!cam->isConnected()) {
-            // 如果断开了，尝试重新连接
-            QString rtspUrl = buildRtspUrl(sn);
-            if (!rtspUrl.isEmpty()) {
-                cam->connectToCamera(rtspUrl);
+        const QString rtspUrl = buildRtspUrl(sn);
+        if (rtspUrl.isEmpty()) return;
+
+        const bool wasOffline = offlineSns_.contains(sn) || cam->isDeviceOffline();
+        const bool urlChanged = (rtspUrl != cam->rtspUrl());
+        const bool needReconnect = wasOffline || urlChanged || !cam->isConnected();
+
+        if (needReconnect) {
+            // 设备重新上线 / IP 变化 / 连接已断开：重建 RTSP 连接
+            cam->connectToCamera(rtspUrl);
+            offlineSns_.remove(sn);
+            cam->setDeviceOffline(false);
+            if (wasOffline) {
                 emit logMessage(sn, QString("Device back online, reconnecting..."));
+            } else if (urlChanged) {
+                emit logMessage(sn, QString("Device address changed, reconnecting to %1").arg(rtspUrl));
             }
+        } else {
+            offlineSns_.remove(sn);
+            cam->setDeviceOffline(false);
         }
         return;
     }
@@ -383,15 +397,20 @@ void CameraManager::onCameraFpsUpdated(int fps)
     lastFpsMap_[cam] = fps;
 }
 
-// 处理设备离线事件（新增）
+// 处理设备离线事件：心跳超时不再销毁 CameraView，仅标记离线并保留自动重连
 void CameraManager::onDeviceOffline(const QString& sn)
 {
     qInfo() << "[CameraManager] Device offline:" << sn;
 
-    // removeCamera 内部已处理选中相机切换、lastFpsMap_ 清理、warnedDevices_ 清理
-    if (cameras_.contains(sn)) {
-        removeCamera(sn);
-        emit logMessage(sn, tr("设备 [%1] 已离线，已从列表中移除").arg(sn));
+    CameraView* cam = cameras_.value(sn, nullptr);
+    if (cam) {
+        offlineSns_.insert(sn);
+        cam->setDeviceOffline(true);
+        // 保留 CameraView 及其 RTSP viewer（viewer 内部会继续重连），
+        // 等设备重新上线或 IP 变化时由 onDeviceDiscovered 重建连接。
+        emit cameraDisconnected(sn);
+        emit cameraStreamingStatusChanged(sn, false);
+        emit logMessage(sn, tr("设备 [%1] 心跳超时，已标记离线，保留自动重连").arg(sn));
     }
 
     // 更新活跃流计数，触发 UI 布局自适应

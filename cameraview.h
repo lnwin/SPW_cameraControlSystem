@@ -9,6 +9,7 @@
 #include <QDateTime>
 #include <QPointer>
 #include <QList>
+#include <QAtomicInt>
 
 #include "rtspviewerqt.h"
 #include "ZoomPanImageView.h"
@@ -31,6 +32,9 @@ public:
     void connectToCamera(const QString& rtspUrl);
     void disconnect();
     bool isConnected() const { return connected_; }
+    QString rtspUrl() const { return rtspUrl_; }
+    void setDeviceOffline(bool offline) { deviceOffline_ = offline; }
+    bool isDeviceOffline() const { return deviceOffline_; }
 
     // 帧率统计
     double currentFps() const { return currentFps_; }
@@ -73,10 +77,16 @@ signals:
 
 private slots:
     void onPullFrame();
+    void onHealthCheck();
 
 private:
+    void startViewer(const QString& rtspUrl);
+    void restartViewer(const QString& reason);
     void startPullTimer();
     void stopPullTimer();
+    // 取可安全写入的复用缓冲（仅当 QImage::isDetached() 时复用，否则换新槽，避免写时复制/覆盖正在显示的帧）
+    QSharedPointer<QImage> acquireOverlayBuf(const QImage& src);
+    QSharedPointer<QImage> acquireRecordBuf(const QImage& src);
 
     QString sn_;
     QWidget* parentWidget_;
@@ -92,19 +102,28 @@ private:
 
     // 拉帧定时器
     QTimer* pullTimer_ = nullptr;
+    QTimer* healthTimer_ = nullptr;   // RTSP 线程存活看门狗（5s 检查）
 
     // 状态
     bool connected_ = false;
     bool isRecording_ = false;
     bool pendingSnapshot_ = false;
+    bool deviceOffline_ = false;
+    QString rtspUrl_;
+    qint64 lastViewerRestartMs_ = 0;
 
     // overlay 配置
     bool overlayEnabled_ = true;
     QString overlayTopText_;
 
-    // overlay 缓冲区（3槽避免竞争）
-    QImage overlayDispBuf_[3];
+    // overlay 缓冲池（QSharedPointer + QImage::isDetached 校验，稳态下零分配）
+    QSharedPointer<QImage> overlayDispBuf_[3];
     int overlayDispIdx_ = 0;
+    // 录像缓冲池（有界投递，录像线程落后时丢帧，避免 8MB/帧无限积压）
+    QSharedPointer<QImage> recordBuf_[3];
+    int recordBufIdx_ = 0;
+    QAtomicInt recInFlight_{0};
+    qint64 lastLowFpsWarnMs_ = 0;
 
     // 帧统计
     qint64 lastFrameMs_ = 0;

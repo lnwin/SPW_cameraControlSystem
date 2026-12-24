@@ -204,6 +204,7 @@
     <message><source>未知</source><translation>Onbekend</translation></message>
     <message><source>[网段警告] %1</source><translation>[Subnetwaarschuwing] %1</translation></message>
     <message><source>设备 [%1] 已离线，已从列表中移除</source><translation>Apparaat [%1] is offline gegaan en uit de lijst verwijderd</translation></message>
+    <message><source>设备 [%1] 心跳超时，已标记离线，保留自动重连</source><translation>Apparaat [%1] heartbeat-time-out, gemarkeerd als offline, automatische herverbinding blijft actief</translation></message>
 </context>
 <context>
     <name>VideoRecorder</name>

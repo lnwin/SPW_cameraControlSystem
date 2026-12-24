@@ -204,6 +204,7 @@
     <message><source>未知</source><translation>알 수 없음</translation></message>
     <message><source>[网段警告] %1</source><translation>[네트워크 대역 경고] %1</translation></message>
     <message><source>设备 [%1] 已离线，已从列表中移除</source><translation>장치 [%1]이(가) 오프라인 상태가 되어 목록에서 제거되었습니다</translation></message>
+    <message><source>设备 [%1] 心跳超时，已标记离线，保留自动重连</source><translation>장치 [%1] 하트비트 시간 초과, 오프라인으로 표시됨, 자동 재연결 유지</translation></message>
 </context>
 <context>
     <name>VideoRecorder</name>

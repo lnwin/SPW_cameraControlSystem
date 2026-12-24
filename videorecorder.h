@@ -39,8 +39,8 @@ public:
 public slots:
     void setSn(const QString& sn) { sn_ = sn; }
     void receiveRecordOptions(myRecordOptions myOptions);
-    void receiveFrame2Save(QSharedPointer<QImage> img);
-    void receiveFrame2Record(QSharedPointer<QImage> img);
+    void receiveFrame2Save(QImage img);
+    void receiveFrame2Record(QImage img);
 
     void startRecording();   // ✅ 无参数
     void stopRecording();    // ✅ 无参数
@@ -50,6 +50,7 @@ signals:
     void recordingStopped(const QString& filePath);
     void recordingFailed(const QString& reason);   // encoder init failed → MainWindow resets isRecording_
     void recordingDurationUpdate(int segmentSeconds, int totalSeconds);  // 录像时长更新信号
+    void frameConsumed();   // 一帧录像处理结束（含丢弃/提前返回），用于上位机有界投递
     void snapshotSaved(const QString& filePath);
     void sendMSG2ui(const QString&);
 
