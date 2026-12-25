@@ -871,3 +871,21 @@ constexpr int CAMERA_FPS = 25;
 **风险点：**
 - 未重新做全新电脑解压启动测试（包结构沿用 V4.5.12）。
 - 下位机本次仅改版本号并推送；相机 SN 仍按当前 `264100281` 配置。
+
+---
+
+### [2026-12-25] 修复 V4.5.13 主发布包标题误显示为 SMD
+**修改目标：** 主品牌 V4.5.13 发布包标题栏显示为 `SMD  V4.5.13`，应为 `Deep Version Tech  V4.5.13`。
+
+**根因：** 制作 SMD 品牌包时临时替换了 `qml/Main.qml`，恢复主品牌文件时备份文件 mtime 早于 SMD 构建生成的 `release/qrc_qml.cpp`，nmake 认为 QML 资源无需重建，导致主包 exe 保留 SMD 标题文字（图标资源已重建所以 logo 正确）。
+
+**修改：**
+- 确认 `qml/Main.qml` 标题为 `Deep Version Tech  V4.5.13`。
+- 删除 `release/qrc_qml.cpp/.obj` 和 `release/qml_*_qml.cpp/.obj` 强制重新生成 QML 资源，重新编译主品牌 exe。
+- 更新 `YS-TurbidWaterCamera-V4.5.13/SPW_cameraControlSystem.exe` 与 `YS-TurbidWaterCamera-V4.5.13.zip`；SMD 包保持不变。
+
+**涉及文件：** `qml/Main.qml`、`CLAUDE.md`、`release/qrc_qml.cpp`（构建产物）；主品牌发布包 `YS-TurbidWaterCamera-V4.5.13` / `.zip`
+**编译结果：** `build_msvc.bat` 通过（BUILD_EXIT=0）。
+**运行验证：** 启动新 exe 截图确认标题栏显示 `Deep Version Tech  V4.5.13` + 渊视 logo。
+**QC：** 仅资源重建与打包替换，清理 lock 文件；未改动运行库/GStreamer 文件；SMD 包未改动。
+**风险点：** 后续做多品牌临时构建时，恢复品牌后需删除 `release/qrc_qml.cpp/.obj`、`release/qml_*_qml.cpp/.obj` 再编译，避免资源缓存残留。
