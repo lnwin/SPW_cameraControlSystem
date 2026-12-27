@@ -1,5 +1,5 @@
 // rtspviewerqt.cpp  (FULL REPLACEABLE FILE)
-// Windows/Qt + GStreamer RTSP client (UDP) + sample-interval jitter stats.
+// Windows/Qt + GStreamer RTSP client (TCP/UDP adaptive) + sample-interval jitter stats.
 //
 // Stability upgrades WITHOUT lowering latency:
 // - Force rtspsrc pad selection via "rtspsrc name=src ... src. !" to avoid linking to wrong pad (NO VIDEO bug).
@@ -132,11 +132,33 @@ static void pump_bus(GstElement* pipeline,
     gst_object_unref(bus);
 }
 
-// -------------------------- Pipeline Builders (UDP) --------------------------
+// -------------------------- Pipeline Builders (TCP/UDP adaptive) --------------------------
 static constexpr int  kUdpRcvBufBytes = 16 * 1024 * 1024; // 16MB
 // drop-on-latency 作用于 rtspjitterbuffer（RTP 域，按整帧丢弃，解码安全）
 // 用于抑制长时延迟累积；如仍怀疑启动异常可临时置 false 回退。
 static constexpr bool kDropOnLatency  = true;
+
+// 传输协议自适应候选：
+//   udp+tcp : 默认。rtspsrc 先试 UDP，SETUP 失败自动回退 TCP（兼容只支持 TCP 的服务端）
+//   tcp     : 强制 TCP（UDP 被网络静默丢弃、管线 PLAYING 但收不到 RTP 时兜底）
+//   udp     : 强制 UDP（TCP 连通但服务端只推 UDP 时兜底）
+static const char* const kTransportCandidates[] = { "udp+tcp", "tcp", "udp" };
+static constexpr int kTransportCandidateCount = 3;
+// 管线进入 PLAYING 后等待首帧的上限，超过视为该传输方式不通，自动切换下一个候选
+static constexpr int kFirstFrameTimeoutMs = 5000;
+
+static QString makeRtspSrc(const QString& url, int latencyMs, const char* protocols)
+{
+    return QString(
+               "rtspsrc name=src location=%1 protocols=%2 latency=%3 buffer-mode=auto "
+               "udp-buffer-size=%4 do-retransmission=false drop-on-latency=%5 timeout=5000000 "
+               "src. ! ")
+        .arg(url)
+        .arg(QString::fromLatin1(protocols))
+        .arg(latencyMs)
+        .arg(kUdpRcvBufBytes)
+        .arg(kDropOnLatency ? "true" : "false");
+}
 
 // 压缩域队列：绝不能 leaky（丢压缩帧会破坏 H264 参考链 → 绿屏/花屏）。
 // leaky=no + 时间上限，满时对上游产生背压由 jitterbuffer 的 drop-on-latency 兜底。
@@ -147,15 +169,14 @@ static const char* kPostSrcQueue =
 static const char* kPreDecodeQueue =
     "queue max-size-time=200000000 max-size-buffers=0 max-size-bytes=0 min-threshold-time=0 leaky=no";
 
-static QString build_hw_d3d11_pipeline_udp(const QString& url, int latencyMs)
+static QString build_hw_d3d11_pipeline_udp(const QString& url, int latencyMs, const char* protocols)
 {
-    return QString(
-               "rtspsrc name=src location=%1 protocols=udp+tcp latency=%2 buffer-mode=auto "
-               "udp-buffer-size=%3 do-retransmission=false drop-on-latency=%4 timeout=5000000 "
-               "src. ! %5 "
+    return makeRtspSrc(url, latencyMs, protocols) +
+           QString(
+               "%1 "
                "! rtph264depay "
                "! h264parse "
-               "! %6 "
+               "! %2 "
                "! d3d11h264dec "
                "! d3d11convert "
                "! video/x-raw(memory:D3D11Memory),format=BGRA "
@@ -163,53 +184,39 @@ static QString build_hw_d3d11_pipeline_udp(const QString& url, int latencyMs)
                "! video/x-raw,format=BGRA "
                "! queue leaky=downstream max-size-buffers=2 max-size-time=0 max-size-bytes=0 "
                "! appsink name=sink drop=true max-buffers=2 sync=false"
-               ).arg(url)
-        .arg(latencyMs)
-        .arg(kUdpRcvBufBytes)
-        .arg(kDropOnLatency ? "true" : "false")
-        .arg(kPostSrcQueue)
-        .arg(kPreDecodeQueue);
+               ).arg(kPostSrcQueue)
+                .arg(kPreDecodeQueue);
 }
 
-static QString build_sw_pipeline_udp(const QString& url, int latencyMs, const char* decoder)
+static QString build_sw_pipeline_udp(const QString& url, int latencyMs, const char* protocols, const char* decoder)
 {
-    return QString(
-               "rtspsrc name=src location=%1 protocols=udp+tcp latency=%2 buffer-mode=auto "
-               "udp-buffer-size=%3 do-retransmission=false drop-on-latency=%4 timeout=5000000 "
-               "src. ! %5 "
+    return makeRtspSrc(url, latencyMs, protocols) +
+           QString(
+               "%1 "
                "! rtph264depay "
                "! h264parse "
-               "! %6 "
-               "! %7 "
+               "! %2 "
+               "! %3 "
                "! videoconvert "
                "! video/x-raw,format=BGRA "
                "! queue leaky=downstream max-size-buffers=2 max-size-time=0 max-size-bytes=0 "
                "! appsink name=sink drop=true max-buffers=2 sync=false"
-               ).arg(url)
-        .arg(latencyMs)
-        .arg(kUdpRcvBufBytes)
-        .arg(kDropOnLatency ? "true" : "false")
-        .arg(kPostSrcQueue)
-        .arg(kPreDecodeQueue)
-        .arg(QLatin1String(decoder));
+               ).arg(kPostSrcQueue)
+                .arg(kPreDecodeQueue)
+                .arg(QLatin1String(decoder));
 }
 
-static QString build_fallback_decodebin_udp(const QString& url, int latencyMs)
+static QString build_fallback_decodebin_udp(const QString& url, int latencyMs, const char* protocols)
 {
-    return QString(
-               "rtspsrc name=src location=%1 protocols=udp+tcp latency=%2 buffer-mode=auto "
-               "udp-buffer-size=%3 do-retransmission=false drop-on-latency=%4 timeout=5000000 "
-               "src. ! %5 "
+    return makeRtspSrc(url, latencyMs, protocols) +
+           QString(
+               "%1 "
                "! decodebin "
                "! videoconvert "
                "! video/x-raw,format=BGRA "
                "! queue leaky=downstream max-size-buffers=2 max-size-time=0 max-size-bytes=0 "
                "! appsink name=sink drop=true max-buffers=2 sync=false"
-               ).arg(url)
-        .arg(latencyMs)
-        .arg(kUdpRcvBufBytes)
-        .arg(kDropOnLatency ? "true" : "false")
-        .arg(kPostSrcQueue);
+               ).arg(kPostSrcQueue);
 }
 
 // 分段轮询：每 100 ms 检查一次 stopFlag，使 stop() 能立即打断，
@@ -336,9 +343,15 @@ void RtspViewerQt::run()
     // 连续失败/无帧时指数退避重连，避免多客户端抢占场景下高频互抢
     int reconnectDelayMs = 200;
 
+    // 传输方式自适应：0=udp+tcp(自动协商) 1=tcp 2=udp。
+    // 本轮会话收不到首帧/握手失败时轮换到下一个候选，已出帧则保持当前方式重连。
+    int transportIdx = 0;
+
 RECONNECT:
     touchActivity();
     if (stopFlag_.load(std::memory_order_acquire) || isInterruptionRequested()) return;
+    const char* transportProtocols = kTransportCandidates[transportIdx];
+    const QString transportTag = QString::fromLatin1(transportProtocols);
 
     int latency = latencyMs_;
     if (latency <= 0) latency = 800;
@@ -368,16 +381,17 @@ RECONNECT:
     QString decoderTag;
 
     if (swDecoder) {
-        pipeStr = build_sw_pipeline_udp(url_, latency, swDecoder);
+        pipeStr = build_sw_pipeline_udp(url_, latency, transportProtocols, swDecoder);
         decoderTag = QLatin1String(swDecoder);
     } else {
-        pipeStr = build_fallback_decodebin_udp(url_, latency);
+        pipeStr = build_fallback_decodebin_udp(url_, latency, transportProtocols);
         decoderTag = "decodebin(fallback, sw-only)";
     }
     qInfo().noquote() << "[GST] decoder selected:" << decoderTag;
 
     emit logLine(QString("[GST] pipeline: %1").arg(pipeStr));
-    emit logLine(QString("[GST] started (udp) | decoder=%1 | latency=%2ms | drop-on-latency=%3 | udpbuf=%4MB")
+    emit logLine(QString("[GST] started (%1) | decoder=%2 | latency=%3ms | drop-on-latency=%4 | udpbuf=%5MB")
+                     .arg(transportTag)
                      .arg(decoderTag)
                      .arg(latency)
                      .arg(kDropOnLatency ? "true" : "false")
@@ -438,6 +452,14 @@ RECONNECT:
         gst_element_set_state(pipeline, GST_STATE_NULL);
         gst_object_unref(sinkElem);
         gst_object_unref(pipeline);
+        // 显式 tcp/udp 握手失败说明当前传输方式不被服务端支持，换下一个候选；
+        // 自动模式(udp+tcp)本身已含 UDP→TCP SETUP 回退，失败多为服务端未就绪，保持重试。
+        if (transportIdx != 0) {
+            transportIdx = (transportIdx + 1) % kTransportCandidateCount;
+            emit logLine(QString("[GST] transport %1 failed, reconnect with %2")
+                             .arg(transportTag)
+                             .arg(QString::fromLatin1(kTransportCandidates[transportIdx])));
+        }
         reconnectDelayMs = std::min(5000, reconnectDelayMs * 2);
         emit logLine(QString("[GST] reconnect backoff %1ms").arg(reconnectDelayMs));
         QThread::msleep(reconnectDelayMs);
@@ -450,6 +472,8 @@ RECONNECT:
     bool printedCaps = false;
     int  busPumpTick = 0;
     int  warmupSkip = 2;   // 丢弃前 2 帧，规避解码器首帧未初始化（绿帧）
+    bool gotFirstFrame = false;
+    QElapsedTimer firstFrameTimer; firstFrameTimer.start();
 
     std::array<QSharedPointer<QImage>, 5> pool;
     int poolIdx = 0;
@@ -505,12 +529,21 @@ RECONNECT:
 #endif
 
         if (!sample) {
+            // 管线已进入 PLAYING 但超过时限仍无首帧：典型为 UDP 被网络/防火墙静默丢弃
+            // 或服务端未推流，换下一个传输候选重连（auto → tcp → udp → auto）。
+            if (!gotFirstFrame && firstFrameTimer.elapsed() > kFirstFrameTimeoutMs) {
+                emit logLine(QString("[GST] transport %1 got no first frame within %2ms, reconnect with next transport")
+                                 .arg(transportTag)
+                                 .arg(kFirstFrameTimeoutMs));
+                break;
+            }
             if (++no_sample_cnt > 250) { // ~10s
                 emit logLine("[GST] no samples too long, reconnect...");
                 break;
             }
             continue;
         }
+        gotFirstFrame = true;
 
 #ifndef QT_NO_DEBUG
         const qint64 nowMs = tWall.elapsed();
@@ -656,12 +689,13 @@ RECONNECT:
                 gapMax = 0.0;
             }
 
-            emit logLine(QString("[PERF] fps=%1 copy=%2ms decoder=%3 transport=udp latency=%4ms | "
-                                 "gap_avg=%5ms p50=%6 p90=%7 p99=%8 min=%9 max=%10 gt80=%11 gt120=%12 "
-                                 "stall_max=%13ms jitter_rms=%14ms nominalGap=%15ms")
+            emit logLine(QString("[PERF] fps=%1 copy=%2ms decoder=%3 transport=%4 latency=%5ms | "
+                                 "gap_avg=%6ms p50=%7 p90=%8 p99=%9 min=%10 max=%11 gt80=%12 gt120=%13 "
+                                 "stall_max=%14ms jitter_rms=%15ms nominalGap=%16ms")
                              .arg(fps, 0, 'f', 1)
                              .arg(copyMs, 0, 'f', 3)
                              .arg(decoderTag)
+                             .arg(transportTag)
                              .arg(latency)
                              .arg(gapAvg, 0, 'f', 1)
                              .arg(p50, 0, 'f', 1)
@@ -702,6 +736,14 @@ RECONNECT:
     emit logLine("[GST] stopped");
 
     if (!stopFlag_.load(std::memory_order_acquire) && !isInterruptionRequested()) {
+        // 本轮会话未收到任何一帧（首帧超时/总线错误等）：视为当前传输方式不通，换下一个候选。
+        // 已出帧的会话保持当前传输方式重连，避免网络抖动时来回切换传输协议。
+        if (!gotFirstFrame) {
+            transportIdx = (transportIdx + 1) % kTransportCandidateCount;
+            emit logLine(QString("[GST] transport %1 produced no frame, reconnect with %2")
+                             .arg(transportTag)
+                             .arg(QString::fromLatin1(kTransportCandidates[transportIdx])));
+        }
         reconnectDelayMs = std::min(5000, reconnectDelayMs * 2);
         emit logLine(QString("[GST] reconnect backoff %1ms").arg(reconnectDelayMs));
         QThread::msleep(reconnectDelayMs);

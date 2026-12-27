@@ -889,3 +889,51 @@ constexpr int CAMERA_FPS = 25;
 **运行验证：** 启动新 exe 截图确认标题栏显示 `Deep Version Tech  V4.5.13` + 渊视 logo。
 **QC：** 仅资源重建与打包替换，清理 lock 文件；未改动运行库/GStreamer 文件；SMD 包未改动。
 **风险点：** 后续做多品牌临时构建时，恢复品牌后需删除 `release/qrc_qml.cpp/.obj`、`release/qml_*_qml.cpp/.obj` 再编译，避免资源缓存残留。
+
+---
+
+### [2026-12-27] RTSP 传输协议 TCP/UDP 自适应
+**修改目标：** 上位机 RTSP 拉流改为可自适应 TCP 与 UDP 两种视频流传输方式，在 UDP 被静默丢弃或服务端仅支持某一种传输时自动切换，无需人工干预。
+
+**根因：** 原管线固定 `protocols=udp+tcp`，只在 RTSP SETUP 失败时由 rtspsrc 自动回退 TCP；若服务端接受 UDP SETUP 但 RTP 数据被网络/防火墙静默丢弃，管线会停在 PLAYING 却永远收不到帧，不会自动切 TCP。
+
+**修改（仅 `rtspviewerqt.cpp`）：**
+- 新增传输候选序列 `udp+tcp`（自动协商，默认）→ `tcp`（强制）→ `udp`（强制），三种管线构建函数（软解 / decodebin 兜底 / 遗留硬解函数）改为通过统一的 `makeRtspSrc` 生成 rtspsrc 段并接受协议参数。
+- 拉流线程记录当前候选索引 `transportIdx`：
+  - 管线进入 PLAYING 后 5 秒内未收到任何一帧，判定该传输方式不通，重连时轮换下一个候选；
+  - 会话因总线错误/无样本超时结束且全程零帧，同样轮换候选；
+  - 显式 `tcp`/`udp` 模式握手未达 PLAYING 时轮换；自动模式握手失败视为服务端未就绪，保持自动模式重试；
+  - 已成功出帧的会话重连时保持当前传输方式，避免网络抖动导致协议来回切换。
+- `[GST] started`、`[PERF] transport=` 日志改为输出当前实际使用的协议候选而非写死的 `udp`；传输切换日志包含 `reconnect`/`failed` 关键字，可进入多相机模式的 runtime.log。
+
+**涉及文件：** `rtspviewerqt.cpp`（重建 `build_*_pipeline_*`，新增 `makeRtspSrc`、传输候选常量，`run()` 增加传输自适应状态与首帧超时检测）；`CLAUDE.md`
+**编译结果：** 通过（MSVC2019 + Qt 5.15.2 Release，`build_msvc.bat`）。
+**运行验证（待用户）：** 正常相机启动后日志应显示 `[GST] started (udp+tcp)`；人为屏蔽 UDP 或使用仅支持 TCP 的 RTSP 服务端时，应自动切换到 `tcp` 并在数秒内出画面；`[PERF]` 日志中 transport 字段应反映当前候选。未做真实相机的 TCP/UDP 切换注入测试。
+**QC：**
+- 对象生命周期：无新增堆分配、对象、线程、定时器、连接；仅新增局部 int/bool/QString/QElapsedTimer，随每次重连作用域释放；管线创建/销毁路径未变。
+- 热路径：首帧超时判断只在无样本分支读取 elapsed，开销可忽略；收帧路径仅多一次 bool 赋值。
+- 系统资源：无新增句柄；切换传输仅改变管线下一次 parse_launch 的 protocols 参数。
+- 反复操作推演：候选索引在 3 个值间循环，切换有现有指数退避兜底，不会高频重建管线。
+**风险点：**
+- 首帧等待阈值 5 秒（`kFirstFrameTimeoutMs`）：低速/高延迟网络下若正常出帧超过 5 秒可能被误判为传输不通，从而多尝试其他候选；可通过调大该常量放宽。
+- 服务端已宕机时，自动模式保持重试，不会陷入无意义轮换；但若处于显式 `tcp`/`udp` 候选且服务端宕机，会按候选轮换，恢复时间视退避而定。
+- 日志中的 transport 为请求的候选协议（`udp+tcp` 时实际由 rtspsrc 协商决定是 UDP 还是 TCP），未回读 rtspsrc 内部最终选定的传输层。
+
+---
+
+### [2026-12-27] 版本号升级至 V4.5.15 + 本地发布包更新
+**修改目标：** 标题栏版本号升级为 V4.5.15，主品牌与 SMD 品牌本地发布包同步更新，并提交推送。
+
+**修改：**
+- `qml/Main.qml`：标题栏 `Deep Version Tech  V4.5.13` → `Deep Version Tech  V4.5.15`。
+- 主品牌：用当前 main 代码（含 RTSP TCP/UDP 自适应改动）构建 `build_msvc.bat` Release exe。
+- SMD 品牌：临时替换 `qml/Main.qml` 标题 `SMD  V4.5.15`、logo 宽高比 `1436/919`、`Slogo.png` 为 SMD logo、`RC_ICONS=SMD.ico`，构建后恢复主品牌文件，删除 `release/qrc_qml.cpp/.obj`、`release/qrc_icons.cpp/.obj` 等资源缓存并重建主品牌 exe。
+- 新发布包（产品配套手册目录）：`YS-TurbidWaterCamera-V4.5.15` + `.zip`（主品牌）、`YS-TurbidWaterCamera-V4.5.15-SMD` + `.zip`（SMD 品牌）；由 V4.5.13 目录复制后仅替换 exe、README 版本号更新为 V4.5.15，清理 logs/lock。
+
+**涉及文件：** `qml/Main.qml`、`rtspviewerqt.cpp`、`CLAUDE.md`；本地发布包目录 `YS-TurbidWaterCamera-V4.5.15` / `YS-TurbidWaterCamera-V4.5.15-SMD` 及对应 zip
+**编译结果：** 通过（MSVC2019 + Qt 5.15.2 Release，主品牌与 SMD 品牌均 `BUILD_EXIT=0`）。
+**运行验证：** zip integrity 校验通过（主 1716 项 / SMD 1709 项，无 logs、无 lock、正斜杠路径）；README 版本号为 V4.5.15；未重新做全新电脑解压启动测试。
+**QC：** 发布包仅替换 exe 与 README，未改动运行库/GStreamer 文件；SMD 临时品牌替换后已恢复 `SPW_cameraControlSystem.pro`、`qml/Main.qml`、`release/icons/current/Slogo.png`，删除临时根目录 `SMD.ico`；主 exe 已强制重建资源。
+**风险点：**
+- 主包与 SMD 包的标题/图标按既有资源切换方式生成，未通过启动截图再次目检，启动后请确认标题栏分别为 `Deep Version Tech  V4.5.15` 与 `SMD  V4.5.15`。
+- 本次版本号从 V4.5.13 直接升至 V4.5.15，未生成 V4.5.14。
