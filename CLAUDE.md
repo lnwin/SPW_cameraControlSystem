@@ -1045,3 +1045,33 @@ constexpr int CAMERA_FPS = 25;
 - 人为整段 UDP 阻断解除后，下位机 `[PERF]` 曾短时 12–14 fps，随后在下一次软恢复后回到 25 fps，真实弱网需观察。
 - 下位机提交一并包含工作区原有的 SN 配置（262100237），如需保留 264100281 请调整。
 - 上位机发布包未重新打包；下位机外部看门狗仅置恢复请求，SDK 调用永久阻塞时仍需进程级守护。
+
+---
+
+### [2026-12-29] V4.5.16 主品牌与 SMD 品牌重新打包
+**修改目标：** 将本轮弱网恢复加固后的上位机（V4.5.16）重新打包为主品牌与 SMD 品牌两个发布包，目录与压缩包放入产品配套手册目录。
+
+**打包流程：**
+- 主品牌：用当前 main 工作区（commit ce3981f，`qml/Main.qml` 标题 `Deep Version Tech  V4.5.16`、`RC_ICONS=YS.ico`、`release/icons/current/Slogo.png` 为主品牌 logo）执行 `build_msvc.bat` 构建 `release/SPW_cameraControlSystem.exe`。
+- SMD 品牌：临时替换 `qml/Main.qml`（标题 `SMD  V4.5.16`、logo 宽高比 `1436/919`）、`release/icons/current/Slogo.png`（SMD 600×239 logo）、根目录临时 `SMD.ico`（取自 `release/icons/SMD.ico`）及 `.pro` 的 `RC_ICONS`，删除 `release/qrc_qml*`、`release/qrc_icons*`、`release/qml_*_qml*` 缓存后构建 SMD exe；构建完成后恢复主品牌 `qml/Main.qml`、`.pro`、`Slogo.png`，删除根目录 `SMD.ico`，再次删除资源缓存并重建主品牌 exe。
+- 资源核对：SMD exe 嵌入 600×239 logo（md5 310f0ed0）、图标资源 4264 字节（与 V4.5.15-SMD 一致）；主 exe 嵌入 547×379 logo（md5 36e77b2d）、图标资源 38056 字节（与 V4.5.15 主包一致）。
+- 发布包：由 V4.5.15 对应目录复制出 `YS-TurbidWaterCamera-V4.5.16` 与 `YS-TurbidWaterCamera-V4.5.16-SMD`，仅替换 exe 与 README 版本号（V4.5.15 → V4.5.16，保留 UTF-8 BOM），排除 `logs/` 与 `.lock`；用 Python zipfile 生成同名 `.zip`（UTF-8 文件名、正斜杠、仅文件条目、排除 logs/lock）。
+
+**涉及文件：** `CLAUDE.md`（本记录）；临时借用并已恢复：`qml/Main.qml`、`SPW_cameraControlSystem.pro`、`release/icons/current/Slogo.png`；发布包目录 `YS-TurbidWaterCamera-V4.5.16`、`YS-TurbidWaterCamera-V4.5.16-SMD` 及对应 `.zip`
+
+**编译结果：** 主品牌与 SMD 品牌 `build_msvc.bat` 均通过（`BUILD_EXIT=0`）。
+
+**运行验证：**
+- 目录文件数：主包 1716、SMD 包 1709，均无 `logs/` 与 `.lock`；压缩包 `testzip` 通过，条目集合与目录完全一致，无 logs/lock/反斜杠/目录条目，README 条目为 UTF-8 标志，包内 exe md5 与构建产物一致。
+- 两个包各自启动截图目检：主包标题栏 `Deep Version Tech V4.5.16` + 绿色 V logo；SMD 包标题栏 `SMD V4.5.16` + SMD logo。测试后已删除包内产生的 `logs/` 与 lock。
+- 压缩包大小：主包 253,033,600 字节；SMD 包 253,235,258 字节。
+
+**QC：**
+- 打包仅替换 exe 与 README，未改动运行库/GStreamer/FFmpeg 文件；包内无运行残留（logs/lock）。
+- 主工作区品牌文件已恢复（`git status` 除本记录外无改动），临时 `SMD.ico` 已删除，无品牌资源残留。
+- 测试启动均已结束，无残留进程。
+
+**风险点：**
+- 未做全新电脑解压启动测试（包结构与 V4.5.15 一致，仅 exe/README 变化）。
+- 本次未提交、未推送（含本 CLAUDE.md 记录）。
+- 测试启动时系统弹出 Windows 防火墙询问框，已随测试进程结束消失；如用户机器首次运行仍弹窗，属系统行为、与本包无关。
