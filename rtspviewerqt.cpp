@@ -146,18 +146,29 @@ static const char* const kTransportCandidates[] = { "udp+tcp", "tcp", "udp" };
 static constexpr int kTransportCandidateCount = 3;
 // 管线进入 PLAYING 后等待首帧的上限，超过视为该传输方式不通，自动切换下一个候选
 static constexpr int kFirstFrameTimeoutMs = 5000;
+// 已出帧后无解码样本的判定上限：弱网断流时尽快重建管线（原实现为固定 250 次×40ms≈10s）
+static constexpr int kNoSampleTimeoutMs = 3000;
+// 会话连续出帧达到该数量才视为健康会话（25fps 约 5 秒），此时才重置重连退避，
+// 避免反复“连上几帧就断”的会话把重连间隔一直压在最小值造成高频重连
+static constexpr int kHealthySessionFrames = 125;
+// 拆管线等待上限：现在全程软解，无需再等待历史 D3D11 资源释放，缩短以便快速重连
+static constexpr int kTeardownWaitMs = 1000;
+// RTSP 控制通道请求超时（微秒）。弱网拥塞下 5s 容易误判超时（Could not read from resource），放宽到 10s；
+// 数据面断流由 kNoSampleTimeoutMs 负责检测，不受此值影响。
+static constexpr int kRtspTimeoutUs = 10000000;
 
 static QString makeRtspSrc(const QString& url, int latencyMs, const char* protocols)
 {
     return QString(
                "rtspsrc name=src location=%1 protocols=%2 latency=%3 buffer-mode=auto "
-               "udp-buffer-size=%4 do-retransmission=false drop-on-latency=%5 timeout=5000000 "
+               "udp-buffer-size=%4 do-retransmission=false drop-on-latency=%5 timeout=%6 "
                "src. ! ")
         .arg(url)
         .arg(QString::fromLatin1(protocols))
         .arg(latencyMs)
         .arg(kUdpRcvBufBytes)
-        .arg(kDropOnLatency ? "true" : "false");
+        .arg(kDropOnLatency ? "true" : "false")
+        .arg(kRtspTimeoutUs);
 }
 
 // 压缩域队列：绝不能 leaky（丢压缩帧会破坏 H264 参考链 → 绿屏/花屏）。
@@ -439,7 +450,7 @@ RECONNECT:
     touchActivity();
 
     QString stateErr;
-    if (!wait_playing_or_fail(pipeline, 4000, stateErr, stopFlag_)) {
+    if (!wait_playing_or_fail(pipeline, 8000, stateErr, stopFlag_)) {
         touchActivity();
         emit logLine(QString("[GST] failed to reach PLAYING: %1").arg(stateErr));
         if (stopFlag_.load(std::memory_order_acquire)) {
@@ -468,12 +479,13 @@ RECONNECT:
     }
 
     bool needReconnect = false;
-    int  no_sample_cnt = 0;
     bool printedCaps = false;
     int  busPumpTick = 0;
     int  warmupSkip = 2;   // 丢弃前 2 帧，规避解码器首帧未初始化（绿帧）
     bool gotFirstFrame = false;
+    qint64 sessionFrames = 0;   // 本次会话累计解码帧数（独立于性能统计的 frames）
     QElapsedTimer firstFrameTimer; firstFrameTimer.start();
+    QElapsedTimer noSampleTimer;   // 已出帧后距上次样本的时间，用于断流判定
 
     std::array<QSharedPointer<QImage>, 5> pool;
     int poolIdx = 0;
@@ -531,19 +543,24 @@ RECONNECT:
         if (!sample) {
             // 管线已进入 PLAYING 但超过时限仍无首帧：典型为 UDP 被网络/防火墙静默丢弃
             // 或服务端未推流，换下一个传输候选重连（auto → tcp → udp → auto）。
-            if (!gotFirstFrame && firstFrameTimer.elapsed() > kFirstFrameTimeoutMs) {
-                emit logLine(QString("[GST] transport %1 got no first frame within %2ms, reconnect with next transport")
-                                 .arg(transportTag)
-                                 .arg(kFirstFrameTimeoutMs));
-                break;
-            }
-            if (++no_sample_cnt > 250) { // ~10s
-                emit logLine("[GST] no samples too long, reconnect...");
+            if (!gotFirstFrame) {
+                if (firstFrameTimer.elapsed() > kFirstFrameTimeoutMs) {
+                    emit logLine(QString("[GST] transport %1 got no first frame within %2ms, reconnect with next transport")
+                                     .arg(transportTag)
+                                     .arg(kFirstFrameTimeoutMs));
+                    break;
+                }
+            } else if (noSampleTimer.elapsed() > kNoSampleTimeoutMs) {
+                // 已出帧后断流：按时间判定，缩短弱网下从丢包到开始重连的延迟
+                emit logLine(QString("[GST] no samples for %1ms on transport %2, reconnect...")
+                                 .arg(noSampleTimer.elapsed())
+                                 .arg(transportTag));
                 break;
             }
             continue;
         }
         gotFirstFrame = true;
+        noSampleTimer.restart();
 
 #ifndef QT_NO_DEBUG
         const qint64 nowMs = tWall.elapsed();
@@ -560,8 +577,6 @@ RECONNECT:
         }
         lastSampleWallMs = nowMs;
 #endif
-
-        no_sample_cnt = 0;
 
         GstCaps* caps = gst_sample_get_caps(sample);
         if (!caps) { gst_sample_unref(sample); continue; }
@@ -654,7 +669,9 @@ RECONNECT:
             }
 
             ++frames;
-            if (frames == 1) reconnectDelayMs = 200;   // 收到帧即恢复正常重连间隔
+            ++sessionFrames;
+            // 会话稳定出帧一段时间后才视为健康（重置退避）；闪断会话保持递增退避
+            if (sessionFrames == kHealthySessionFrames) reconnectDelayMs = 200;
 
         } else {
             emit logLine("[GST] buffer_map failed");
@@ -726,19 +743,26 @@ RECONNECT:
     }
 
     gst_element_set_state(pipeline, GST_STATE_NULL);
-    // 等待状态切换完成，确保D3D11资源完全释放（修复GPU显存泄漏）
+    // 现已全程软解，无 GPU/D3D11 资源需要等待；缩短等待上限以便弱网下快速重连
     GstState state = GST_STATE_NULL, pending = GST_STATE_NULL;
-    gst_element_get_state(pipeline, &state, &pending, 5 * GST_SECOND);
-    QThread::msleep(100);  // 给D3D11/GPU驱动更多释放时间
-
+    gst_element_get_state(pipeline, &state, &pending, (GstClockTime)kTeardownWaitMs * GST_MSECOND);
+    QThread::msleep(100);
     gst_object_unref(sinkElem);
     gst_object_unref(pipeline);
     emit logLine("[GST] stopped");
 
     if (!stopFlag_.load(std::memory_order_acquire) && !isInterruptionRequested()) {
-        // 本轮会话未收到任何一帧（首帧超时/总线错误等）：视为当前传输方式不通，换下一个候选。
-        // 已出帧的会话保持当前传输方式重连，避免网络抖动时来回切换传输协议。
-        if (!gotFirstFrame) {
+        if (gotFirstFrame) {
+            // 会话出过帧但中途异常结束（断流超时/总线错误/EOS）：弱网下 UDP 丢包是主因，
+            // 优先升级并保持在 TCP，避免原逻辑在 UDP 上反复“连上-卡死-重连”。
+            if (transportIdx != 1) {   // 1 = tcp
+                transportIdx = 1;
+                emit logLine(QString("[GST] transport %1 lost after %2 frames, reconnect with tcp")
+                                 .arg(transportTag)
+                                 .arg(sessionFrames));
+            }
+        } else {
+            // 整场一帧未出：视为当前传输候选不通，按候选顺序轮换
             transportIdx = (transportIdx + 1) % kTransportCandidateCount;
             emit logLine(QString("[GST] transport %1 produced no frame, reconnect with %2")
                              .arg(transportTag)

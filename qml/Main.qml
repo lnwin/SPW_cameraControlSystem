@@ -45,7 +45,7 @@ Rectangle {
                 }
 
                 Text {
-                    text: "Deep Version Tech  V4.5.15"
+                    text: "Deep Version Tech  V4.5.16"
                     color: "#00cc88"
                     font.pixelSize: 12
                     font.family: "Microsoft YaHei UI"
