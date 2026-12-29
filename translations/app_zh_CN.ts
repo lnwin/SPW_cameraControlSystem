@@ -34,6 +34,19 @@
     <message><source>关</source><translation>关</translation></message>
     <message><source>触发模式: %1</source><translation>触发模式: %1</translation></message>
     <message><source>未连接</source><translation>未连接</translation></message>
+    <message><source>未配置存储路径</source><translation>未配置存储路径</translation></message>
+    <message><source>存储磁盘 %1 不存在或未就绪</source><translation>存储磁盘 %1 不存在或未就绪</translation></message>
+    <message><source>存储磁盘 %1 未就绪</source><translation>存储磁盘 %1 未就绪</translation></message>
+    <message><source>无法创建存储目录：%1</source><translation>无法创建存储目录：%1</translation></message>
+    <message><source>存储路径不是文件夹：%1</source><translation>存储路径不是文件夹：%1</translation></message>
+    <message><source>录像存储磁盘不可用</source><translation>录像存储磁盘不可用</translation></message>
+    <message><source>无法开始录像：%1。&#10;&#10;当前录像保存路径：%2&#10;&#10;请更换存储磁盘，或在“系统设置”中修改录像保存路径后重试。</source><translation>无法开始录像：%1。&#10;&#10;当前录像保存路径：%2&#10;&#10;请更换存储磁盘，或在“系统设置”中修改录像保存路径后重试。</translation></message>
+    <message><source>截图存储磁盘不可用</source><translation>截图存储磁盘不可用</translation></message>
+    <message><source>无法截图：%1。&#10;&#10;当前截图保存路径：%2&#10;&#10;请更换存储磁盘，或在“系统设置”中修改截图保存路径后重试。</source><translation>无法截图：%1。&#10;&#10;当前截图保存路径：%2&#10;&#10;请更换存储磁盘，或在“系统设置”中修改截图保存路径后重试。</translation></message>
+    <message><source>无法开始录像：%1</source><translation>无法开始录像：%1</translation></message>
+    <message><source>截图失败：%1</source><translation>截图失败：%1</translation></message>
+    <message><source>录像失败</source><translation>录像失败</translation></message>
+    <message><source>录像失败 [%1]：%2</source><translation>录像失败 [%1]：%2</translation></message>
 </context>
 <context>
     <name>HudWindow</name>
@@ -178,6 +191,7 @@
     <name>VideoRecorder</name>
     <message><source>视频根目录未设置</source><translation>视频根目录未设置</translation></message>
     <message><source>视频录制初始化失败（编码器打开失败，请检查路径/磁盘/H264支持）</source><translation>视频录制初始化失败（编码器打开失败，请检查路径/磁盘/H264支持）</translation></message>
+    <message><source>录像写入失败（存储设备异常或磁盘空间不足），已停止录像</source><translation>录像写入失败（存储设备异常或磁盘空间不足），已停止录像</translation></message>
 </context>
 <context>
     <name>MainWindow</name>

@@ -937,3 +937,46 @@ constexpr int CAMERA_FPS = 25;
 **风险点：**
 - 主包与 SMD 包的标题/图标按既有资源切换方式生成，未通过启动截图再次目检，启动后请确认标题栏分别为 `Deep Version Tech  V4.5.15` 与 `SMD  V4.5.15`。
 - 本次版本号从 V4.5.13 直接升至 V4.5.15，未生成 V4.5.14。
+
+
+---
+
+### [2026-12-29] 修复存储盘不存在导致录像状态卡死 + 发布包同步（版本保持 V4.5.15）
+**修改目标：** 修复上位机配置的录像/截图存储磁盘不存在时，录像启动后才失败且界面停留在录像状态的问题；不可用时明确提示操作人员更换存储磁盘。
+
+**根因：**
+1. `MainWindow::on_action_startRecord_triggered` 在 `QStorageInfo` 无法解析卷时直接跳过磁盘检查，存储盘不存在仍进入录像流程。
+2. `CameraView` 未连接 `VideoRecorder::recordingFailed` / `sendMSG2ui`；多相机模式下编码器打开失败后 `CameraView::isRecording_`、`MainWindow::isRecording_` 未复位，界面停留在“录像中”，且 `stopRecording()` 因录像器 `recording_` 已为 false 提前返回、不触发 `recordingStopped`，`CameraView::isRecording_` 永久为 true，后续每帧继续做 overlay 与帧投递空转。
+3. `ThemedMessageDialog` 以不可见的 `MainWindow` 为父窗口，弹窗被 HudWindow 遮挡，操作人员看不到提示。
+4. `VideoRecorder::openEncoderLockedForImage` 中途失败时未释放已分配的 FFmpeg 对象；写入失败时仅逐帧报错不结束录像。
+
+**修改：**
+- `mainwindow.cpp`：新增 `ensureStoragePathReady()`，录像/截图开始前校验盘符/卷存在且就绪、目录可创建；不可用时弹窗 + 系统日志并直接返回，不进入录像状态；新增 CameraView `recordingFailed` 处理：复位全局/UI 录像状态、停止其余相机录像并提示；补充失败日志。
+- `cameraview.h/.cpp`：新增 `recordingFailed` 信号；连接录像器 `recordingFailed`（复位 `isRecording_`）与 `sendMSG2ui`（转发日志）；`stopRecording()` 立即复位 `isRecording_`；`invokeMethod` 失败时归还 `recInFlight_`。
+- `videorecorder.h/.cpp`：新增 `headerWritten_`；`openEncoderLockedForImage` 各失败分支统一 `closeEncoderLocked()` 释放；编码/写入失败时结束录像并发 `recordingStopped` + `recordingFailed`；分段初始化失败补发 `recordingFailed`；`closeEncoderLocked` 仅在实际写入文件头后写 trailer；截图路径改用 SN 子目录。
+- `themedmessagedialog.cpp`：父窗口不可见时改用当前活动窗口作为宿主，并置顶 + raise/activate，确保提示显示在 HudWindow 之上。
+- 四个 `.ts`：新增本次提示文案（中/英/韩/荷），lrelease 各 190 条 finished。
+- 发布包：主品牌与 SMD 品牌 exe 用本次代码重新编译（版本号保持 V4.5.15 不变），替换 `YS-TurbidWaterCamera-V4.5.15` / `-SMD` 目录 exe 并重建对应 zip（排除 logs/lock）。
+
+**涉及文件：** `mainwindow.cpp`、`cameraview.h`、`cameraview.cpp`、`videorecorder.h`、`videorecorder.cpp`、`themedmessagedialog.cpp`、`translations/app_{zh_CN,en_US,ko_KR,nl_NL}.ts`、`CLAUDE.md`；发布包目录 `YS-TurbidWaterCamera-V4.5.15` / `YS-TurbidWaterCamera-V4.5.15-SMD` 及对应 zip
+
+**编译结果：** 通过（MSVC2019 + Qt 5.15.2 Release，主品牌与 SMD 品牌均 `BUILD_EXIT=0`；lrelease 四语言各 190 条 finished）。
+
+**运行验证（真实相机 via 下位机）：**
+- 正常路径 D:/：视频 25–26 fps、1920x1080；录像 26.65s 生成 mp4（ffprobe：h264 1920x1080 662 帧），截图生成 1920x1080 PNG（SN 子目录），停止后 UI 恢复 Stopped；关闭重启后自动发现相机并恢复画面（LIVE 25 fps）。
+- 录像路径改为不存在的 Z:/：点击录像直接弹出“录像存储磁盘不可用”提示（英文界面完整翻译），不进入录像、不产生文件、不卡死；关闭提示后界面保持 Stopped。
+- 截图路径改为不存在的 Y:/：点击截图弹出“截图存储磁盘不可用”提示，不提示“截图保存”。
+- 主品牌包标题栏 `Deep Version Tech  V4.5.15` + 渊视 logo；SMD 包标题栏 `SMD  V4.5.15` + SMD 图标；zip 完整性校验通过（主 1716 项 / SMD 1709 项）。
+
+**QC：**
+- 对象生命周期：未新增对象、线程、定时器或堆分配；弹窗仍为栈对象 + `exec()`，`resolveDialogParent()` 仅返回已有 QWidget 指针。
+- 信号槽：新增 `recordingFailed` / `sendMSG2ui` 连接均以 `CameraView` 为上下文，随对象销毁断开；`MainWindow` 连接以 `this` 为上下文。
+- 热路径：`onPullFrame` 仅增加 `invokeMethod` 返回值判断，无分配；失败恢复路径不在热路径。
+- 系统资源：`VideoRecorder` 失败路径统一释放 FFmpeg 上下文/帧/包/sws，修复原先中途失败泄漏；`headerWritten_` 防止未写文件头时调用 trailer。
+- 反复操作推演：录像失败 -> 复位 `isRecording_` -> 停止投帧；再次点击录像重新走校验/启动流程，状态一致不累积。
+- 未做破坏性注入（人为写失败/磁盘满），仅通过不存在路径覆盖启动失败路径。
+
+**风险点：**
+- 网络共享路径无法解析卷信息时仍尝试创建目录，若共享不可达可能等待系统超时后提示；建议现场使用本地磁盘或确保共享在线。
+- 录像写入失败（磁盘满等）中途结束时，已写入的 MP4 会通过 trailer 尽量收尾，但该段可能不完整。
+- 本次未更新版本号（按要求保持 V4.5.15），未提交 git，未做全新电脑解压启动测试。

@@ -90,6 +90,14 @@ CameraView::CameraView(const QString& sn, QWidget* parentWidget, QObject* parent
         emit recordingStopped(path);
         // 不要在这里发送 logMessage，CameraManager 会转发 recordingStopped 信号
     });
+    connect(recorder_, &VideoRecorder::recordingFailed, this, [this](const QString& reason){
+        isRecording_ = false;
+        emit recordingFailed(reason);
+    });
+    // 录像/截图失败等提示统一进入系统日志，避免多相机模式下静默失败
+    connect(recorder_, &VideoRecorder::sendMSG2ui, this, [this](const QString& msg){
+        emit logMessage(sn_, msg);
+    });
     connect(recorder_, &VideoRecorder::recordingDurationUpdate, this, &CameraView::recordingDurationUpdate);
     connect(recorder_, &VideoRecorder::frameConsumed, this, [this](){
         // 录像线程处理完一帧（含提前返回），释放一个在途名额
@@ -316,6 +324,9 @@ void CameraView::stopRecording()
 {
     if (!recorder_) return;
 
+    // 立即停止向录像线程投递新帧；已入队的帧仍由录像线程按序处理。
+    // 这样即使录像器已因失败退出录制，也不会继续空转投递帧。
+    isRecording_ = false;
     QMetaObject::invokeMethod(recorder_, &VideoRecorder::stopRecording, Qt::QueuedConnection);
 }
 
@@ -453,8 +464,12 @@ void CameraView::onPullFrame()
                 }
                 if (!recImg.isNull()) {
                     recInFlight_.fetchAndAddOrdered(1);
-                    QMetaObject::invokeMethod(recorder_, "receiveFrame2Record", Qt::QueuedConnection,
-                                              Q_ARG(QImage, recImg));
+                    const bool posted = QMetaObject::invokeMethod(recorder_, "receiveFrame2Record",
+                                                                 Qt::QueuedConnection, Q_ARG(QImage, recImg));
+                    if (!posted) {
+                        recInFlight_.fetchAndSubOrdered(1);
+                        qWarning() << "[CameraView] invoke receiveFrame2Record failed, SN:" << sn_;
+                    }
                 }
             }
         }

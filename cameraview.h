@@ -70,6 +70,7 @@ signals:
     void disconnected();
     void recordingStarted(const QString& filePath);
     void recordingStopped(const QString& filePath);
+    void recordingFailed(const QString& reason);
     void recordingDurationUpdate(int segmentSeconds, int totalSeconds);
     void snapshotSaved(const QString& filePath);
     void logMessage(const QString& sn, const QString& msg);

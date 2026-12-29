@@ -34,6 +34,19 @@
     <message><source>关</source><translation>꺼짐</translation></message>
     <message><source>触发模式: %1</source><translation>트리거 모드: %1</translation></message>
     <message><source>未连接</source><translation>연결되지 않음</translation></message>
+    <message><source>未配置存储路径</source><translation>저장 경로가 설정되지 않았습니다</translation></message>
+    <message><source>存储磁盘 %1 不存在或未就绪</source><translation>저장 디스크 %1이(가) 존재하지 않거나 준비되지 않았습니다</translation></message>
+    <message><source>存储磁盘 %1 未就绪</source><translation>저장 디스크 %1이(가) 준비되지 않았습니다</translation></message>
+    <message><source>无法创建存储目录：%1</source><translation>저장 디렉터리를 생성할 수 없습니다: %1</translation></message>
+    <message><source>存储路径不是文件夹：%1</source><translation>저장 경로가 폴더가 아닙니다: %1</translation></message>
+    <message><source>录像存储磁盘不可用</source><translation>녹화 저장 디스크 사용 불가</translation></message>
+    <message><source>无法开始录像：%1。&#10;&#10;当前录像保存路径：%2&#10;&#10;请更换存储磁盘，或在“系统设置”中修改录像保存路径后重试。</source><translation>녹화를 시작할 수 없습니다: %1.&#10;&#10;현재 녹화 저장 경로: %2&#10;&#10;저장 디스크를 교체하거나 “시스템 설정”에서 녹화 저장 경로를 변경한 후 다시 시도하십시오.</translation></message>
+    <message><source>截图存储磁盘不可用</source><translation>스냅샷 저장 디스크 사용 불가</translation></message>
+    <message><source>无法截图：%1。&#10;&#10;当前截图保存路径：%2&#10;&#10;请更换存储磁盘，或在“系统设置”中修改截图保存路径后重试。</source><translation>스냅샷을 저장할 수 없습니다: %1.&#10;&#10;현재 스냅샷 저장 경로: %2&#10;&#10;저장 디스크를 교체하거나 “시스템 설정”에서 스냅샷 저장 경로를 변경한 후 다시 시도하십시오.</translation></message>
+    <message><source>无法开始录像：%1</source><translation>녹화를 시작할 수 없습니다: %1</translation></message>
+    <message><source>截图失败：%1</source><translation>스냅샷 실패: %1</translation></message>
+    <message><source>录像失败</source><translation>녹화 실패</translation></message>
+    <message><source>录像失败 [%1]：%2</source><translation>녹화 실패 [%1]: %2</translation></message>
 </context>
 <context>
     <name>HudWindow</name>
@@ -178,6 +191,7 @@
     <name>VideoRecorder</name>
     <message><source>视频根目录未设置</source><translation>비디오 루트 디렉토리가 설정되지 않았습니다</translation></message>
     <message><source>视频录制初始化失败（编码器打开失败，请检查路径/磁盘/H264支持）</source><translation>녹화 초기화 실패 (인코더 열기 실패 — 경로, 디스크 공간, H264 지원을 확인하세요)</translation></message>
+    <message><source>录像写入失败（存储设备异常或磁盘空间不足），已停止录像</source><translation>녹화 쓰기 실패(저장 장치 오류 또는 디스크 공간 부족)로 녹화를 중지했습니다</translation></message>
 </context>
 <context>
     <name>MainWindow</name>

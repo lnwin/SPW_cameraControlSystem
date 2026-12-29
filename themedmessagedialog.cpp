@@ -3,6 +3,18 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QEvent>
+#include <QApplication>
+
+// MainWindow 是不显示的宿主窗口，HudWindow 才是界面窗口。
+// 若弹窗以不可见的 MainWindow 为父窗口，会显示在 HudWindow 后面，操作人员看不到。
+static QWidget* resolveDialogParent(QWidget* parent)
+{
+    if (parent && parent->isVisible()) return parent;
+    if (QWidget* active = QApplication::activeWindow()) {
+        if (active->isVisible()) return active;
+    }
+    return parent;
+}
 
 static const char* kStyle =
     "QDialog {"
@@ -24,6 +36,8 @@ ThemedMessageDialog::ThemedMessageDialog(QWidget* parent,
                                          bool withCancel)
     : QDialog(parent, Qt::FramelessWindowHint | Qt::Dialog)
 {
+    // 重要提示必须显示在最上层（尤其是操作窗口 HudWindow 之上）
+    setWindowFlag(Qt::WindowStaysOnTopHint, true);
     setStyleSheet(kStyle);
     setFixedWidth(380);
 
@@ -70,19 +84,25 @@ void ThemedMessageDialog::changeEvent(QEvent* e)
 
 void ThemedMessageDialog::warning(QWidget* parent, const QString& title, const QString& msg)
 {
-    ThemedMessageDialog dlg(parent, title, msg);
+    ThemedMessageDialog dlg(resolveDialogParent(parent), title, msg);
+    dlg.raise();
+    dlg.activateWindow();
     dlg.exec();
 }
 
 void ThemedMessageDialog::information(QWidget* parent, const QString& title, const QString& msg)
 {
-    ThemedMessageDialog dlg(parent, title, msg);
+    ThemedMessageDialog dlg(resolveDialogParent(parent), title, msg);
+    dlg.raise();
+    dlg.activateWindow();
     dlg.exec();
 }
 
 bool ThemedMessageDialog::question(QWidget* parent, const QString& title, const QString& msg)
 {
-    ThemedMessageDialog dlg(parent, title, msg, true);
+    ThemedMessageDialog dlg(resolveDialogParent(parent), title, msg, true);
+    dlg.raise();
+    dlg.activateWindow();
     return dlg.exec() == QDialog::Accepted;
 }
 
@@ -90,8 +110,10 @@ ThemedMessageDialog* ThemedMessageDialog::openNonModal(QWidget* parent,
                                                         const QString& title,
                                                         const QString& msg)
 {
-    auto* dlg = new ThemedMessageDialog(parent, title, msg);
+    auto* dlg = new ThemedMessageDialog(resolveDialogParent(parent), title, msg);
     dlg->setAttribute(Qt::WA_DeleteOnClose);
     dlg->show();
+    dlg->raise();
+    dlg->activateWindow();
     return dlg;
 }

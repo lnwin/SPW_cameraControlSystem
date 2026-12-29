@@ -34,6 +34,19 @@
     <message><source>关</source><translation>OFF</translation></message>
     <message><source>触发模式: %1</source><translation>Trigger mode: %1</translation></message>
     <message><source>未连接</source><translation>Not connected</translation></message>
+    <message><source>未配置存储路径</source><translation>Storage path is not configured</translation></message>
+    <message><source>存储磁盘 %1 不存在或未就绪</source><translation>Storage disk %1 does not exist or is not ready</translation></message>
+    <message><source>存储磁盘 %1 未就绪</source><translation>Storage disk %1 is not ready</translation></message>
+    <message><source>无法创建存储目录：%1</source><translation>Cannot create storage directory: %1</translation></message>
+    <message><source>存储路径不是文件夹：%1</source><translation>Storage path is not a folder: %1</translation></message>
+    <message><source>录像存储磁盘不可用</source><translation>Recording Storage Disk Unavailable</translation></message>
+    <message><source>无法开始录像：%1。&#10;&#10;当前录像保存路径：%2&#10;&#10;请更换存储磁盘，或在“系统设置”中修改录像保存路径后重试。</source><translation>Cannot start recording: %1.&#10;&#10;Current recording path: %2&#10;&#10;Please change the storage disk, or change the recording path in Settings and try again.</translation></message>
+    <message><source>截图存储磁盘不可用</source><translation>Snapshot Storage Disk Unavailable</translation></message>
+    <message><source>无法截图：%1。&#10;&#10;当前截图保存路径：%2&#10;&#10;请更换存储磁盘，或在“系统设置”中修改截图保存路径后重试。</source><translation>Cannot take a snapshot: %1.&#10;&#10;Current snapshot path: %2&#10;&#10;Please change the storage disk, or change the snapshot path in Settings and try again.</translation></message>
+    <message><source>无法开始录像：%1</source><translation>Cannot start recording: %1</translation></message>
+    <message><source>截图失败：%1</source><translation>Snapshot failed: %1</translation></message>
+    <message><source>录像失败</source><translation>Recording Failed</translation></message>
+    <message><source>录像失败 [%1]：%2</source><translation>Recording failed [%1]: %2</translation></message>
 </context>
 <context>
     <name>HudWindow</name>
@@ -178,6 +191,7 @@
     <name>VideoRecorder</name>
     <message><source>视频根目录未设置</source><translation>Video root directory not set</translation></message>
     <message><source>视频录制初始化失败（编码器打开失败，请检查路径/磁盘/H264支持）</source><translation>Recording init failed (encoder open failed — check path, disk space, and H264 support)</translation></message>
+    <message><source>录像写入失败（存储设备异常或磁盘空间不足），已停止录像</source><translation>Recording write failed (storage device error or disk full). Recording stopped.</translation></message>
 </context>
 <context>
     <name>MainWindow</name>

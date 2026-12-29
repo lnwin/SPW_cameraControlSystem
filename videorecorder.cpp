@@ -147,7 +147,10 @@ void VideoRecorder::receiveFrame2Record(QImage img)
         if (!openEncoderLockedForImage(img)) {
             recording_ = false;
             encoderOpened_ = false;
-            emit sendMSG2ui(QStringLiteral("[VideoRecorder] ") + tr("新段录制初始化失败"));
+            const QString r = tr("新段录制初始化失败");
+            qWarning() << "[REC-START-FAIL]" << r;
+            emit sendMSG2ui(QStringLiteral("[VideoRecorder] ") + r);
+            emit recordingFailed(r);
             emit frameConsumed();
             return;
         }
@@ -156,7 +159,20 @@ void VideoRecorder::receiveFrame2Record(QImage img)
     }
 
     if (!encodeImageLocked(img)) {
-        emit sendMSG2ui(QStringLiteral("[VideoRecorder] ") + tr("视频编码失败"));
+        // 写入失败（磁盘满/存储设备异常等）：必须结束本次录像并通知上层，
+        // 否则会停留在录制状态且每帧重复报错。
+        const QString failedPath = currentRecordingPath_;
+        const QString r = tr("录像写入失败（存储设备异常或磁盘空间不足），已停止录像");
+        qWarning().noquote() << "[REC-WRITE-FAIL]" << r << failedPath;
+        closeEncoderLocked();
+        recording_ = false;
+        encoderOpened_ = false;
+        currentRecordingPath_.clear();
+        if (!failedPath.isEmpty()) emit recordingStopped(failedPath);
+        emit sendMSG2ui(QStringLiteral("[VideoRecorder] ") + r);
+        emit recordingFailed(r);
+        emit frameConsumed();
+        return;
     }
 
     // 每秒发送一次时长更新（用于更新 UI 的录像时长显示）
@@ -260,7 +276,7 @@ QString VideoRecorder::makeSnapshotFilePathLocked(ImageFormat fmt) const
     if (fmt == ImageFormat::JPG) ext = "jpg";
     else if (fmt == ImageFormat::BMP) ext = "bmp";
 
-    return dateDir.filePath(prefix + "." + ext);
+    return snDir.filePath(prefix + "." + ext);
 }
 
 const char* VideoRecorder::imageFormatToQtString(ImageFormat fmt)
@@ -405,12 +421,14 @@ bool VideoRecorder::openEncoderLockedForImage(const QImage &img)
     const AVCodec *codec = avcodec_find_encoder(codecId);
     if (!codec) {
         qWarning() << "[VideoRecorder] cannot find encoder.";
+        closeEncoderLocked();
         return false;
     }
 
     videoStream_ = avformat_new_stream(fmtCtx_, codec);
     if (!videoStream_) {
         qWarning() << "[VideoRecorder] avformat_new_stream failed.";
+        closeEncoderLocked();
         return false;
     }
     videoStream_->id = fmtCtx_->nb_streams - 1;
@@ -418,6 +436,7 @@ bool VideoRecorder::openEncoderLockedForImage(const QImage &img)
     codecCtx_ = avcodec_alloc_context3(codec);
     if (!codecCtx_) {
         qWarning() << "[VideoRecorder] avcodec_alloc_context3 failed.";
+        closeEncoderLocked();
         return false;
     }
 
@@ -448,12 +467,14 @@ bool VideoRecorder::openEncoderLockedForImage(const QImage &img)
     ret = avcodec_open2(codecCtx_, codec, nullptr);
     if (ret < 0) {
         qWarning() << "[VideoRecorder] avcodec_open2 failed, ret =" << ret;
+        closeEncoderLocked();
         return false;
     }
 
     ret = avcodec_parameters_from_context(videoStream_->codecpar, codecCtx_);
     if (ret < 0) {
         qWarning() << "[VideoRecorder] avcodec_parameters_from_context failed, ret =" << ret;
+        closeEncoderLocked();
         return false;
     }
 
@@ -467,6 +488,7 @@ bool VideoRecorder::openEncoderLockedForImage(const QImage &img)
     pkt_   = av_packet_alloc();
     if (!frame_ || !pkt_) {
         qWarning() << "[VideoRecorder] alloc frame/packet failed.";
+        closeEncoderLocked();
         return false;
     }
 
@@ -477,6 +499,7 @@ bool VideoRecorder::openEncoderLockedForImage(const QImage &img)
     ret = av_frame_get_buffer(frame_, 32);
     if (ret < 0) {
         qWarning() << "[VideoRecorder] av_frame_get_buffer failed, ret =" << ret;
+        closeEncoderLocked();
         return false;
     }
 
@@ -486,6 +509,7 @@ bool VideoRecorder::openEncoderLockedForImage(const QImage &img)
                              SWS_BILINEAR, nullptr, nullptr, nullptr);
     if (!swsCtx_) {
         qWarning() << "[VideoRecorder] sws_getContext failed.";
+        closeEncoderLocked();
         return false;
     }
 
@@ -493,6 +517,7 @@ bool VideoRecorder::openEncoderLockedForImage(const QImage &img)
         ret = avio_open(&fmtCtx_->pb, currentRecordingPath_.toUtf8().constData(), AVIO_FLAG_WRITE);
         if (ret < 0) {
             qWarning() << "[VideoRecorder] avio_open failed, ret =" << ret;
+            closeEncoderLocked();
             return false;
         }
     }
@@ -508,8 +533,10 @@ bool VideoRecorder::openEncoderLockedForImage(const QImage &img)
 
     if (ret < 0) {
         qWarning() << "[VideoRecorder] avformat_write_header failed, ret =" << ret;
+        closeEncoderLocked();
         return false;
     }
+    headerWritten_ = true;
 
     // 初始化真实时间基准
     recStartUs_ = (qint64)av_gettime_relative();
@@ -609,9 +636,10 @@ bool VideoRecorder::encodeImageLocked(const QImage &img)
 
 void VideoRecorder::closeEncoderLocked()
 {
-    if (fmtCtx_) {
+    if (fmtCtx_ && headerWritten_) {
         av_write_trailer(fmtCtx_);
     }
+    headerWritten_ = false;
 
     if (swsCtx_) {
         sws_freeContext(swsCtx_);

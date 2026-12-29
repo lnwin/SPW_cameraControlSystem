@@ -61,6 +61,64 @@ static QStorageInfo storageForPath(const QString& path)
     return QStorageInfo(path);
 }
 
+// 校验存储路径所在磁盘/卷是否可用，并确保目录存在。
+// 用于录像/截图开始前拦截“磁盘不存在/未就绪”的情况，避免开始后才失败。
+// 返回值：true 表示路径可用；false 时 errOut 为面向操作人员的原因说明。
+static bool ensureStoragePathReady(const QString& path,
+                                   QString* errOut,
+                                   bool* volumeKnown = nullptr,
+                                   qint64* availableBytes = nullptr,
+                                   QString* volumeRoot = nullptr)
+{
+    if (volumeKnown) *volumeKnown = false;
+    if (availableBytes) *availableBytes = -1;
+    if (volumeRoot) volumeRoot->clear();
+
+    const QString trimmed = path.trimmed();
+    if (trimmed.isEmpty()) {
+        if (errOut) *errOut = QCoreApplication::translate("MainWindow", "未配置存储路径");
+        return false;
+    }
+
+    const QString clean = QDir::cleanPath(trimmed);
+    const bool isDrivePath = (clean.size() >= 2 && clean.at(1) == ':');
+
+    // 盘符路径必须先确认驱动器存在：盘符不存在时 QStorageInfo 无法解析，
+    // 以前会被当成“卷未知”直接跳过检查，导致录像启动后才失败。
+    if (isDrivePath) {
+        const QString root = clean.left(3); // 例如 "Z:/"
+        QStorageInfo rootInfo(root);
+        if (!QDir(root).exists() || !rootInfo.isValid() || !rootInfo.isReady()) {
+            if (errOut) *errOut = QCoreApplication::translate("MainWindow", "存储磁盘 %1 不存在或未就绪").arg(root);
+            return false;
+        }
+    }
+
+    const QStorageInfo storage = storageForPath(clean);
+    if (storage.isValid() && storage.isReady()) {
+        if (volumeKnown) *volumeKnown = true;
+        if (availableBytes) *availableBytes = storage.bytesAvailable();
+        if (volumeRoot) *volumeRoot = storage.rootPath();
+    } else if (isDrivePath) {
+        if (errOut) *errOut = QCoreApplication::translate("MainWindow", "存储磁盘 %1 未就绪").arg(clean.left(3));
+        return false;
+    }
+    // 非盘符路径（如网络共享）卷信息无法解析时，继续尝试创建目录来判断可用性
+
+    QDir dir(clean);
+    if (!dir.exists()) {
+        if (!dir.mkpath(".")) {
+            if (errOut) *errOut = QCoreApplication::translate("MainWindow", "无法创建存储目录：%1").arg(clean);
+            return false;
+        }
+    }
+    if (!QFileInfo(clean).isDir()) {
+        if (errOut) *errOut = QCoreApplication::translate("MainWindow", "存储路径不是文件夹：%1").arg(clean);
+        return false;
+    }
+    return true;
+}
+
 // ── 叠加时间文字 ─────────────────────────────────────────────────────────────
 // 将 src 叠加时间戳后写入 dst（复用 dst 缓冲，避免每帧分配 8MB）
 static void applyOverlayInto(QImage& dst, const QImage& src, const QString& topText)
@@ -205,6 +263,35 @@ MainWindow::MainWindow(QWidget* parent)
                     uiCtrl_->setRecordSegmentIndex(currentSegment);
                     uiCtrl_->setRecordFileName(QFileInfo(path).fileName());
                 }
+            });
+
+            // 录像失败（编码器打开失败/写入失败/磁盘异常等）：
+            // 必须退出录像状态并提示，避免界面停留在“录像中”且持续空转。
+            connect(cam, &CameraView::recordingFailed, this, [this, sn](const QString& reason){
+                qWarning().noquote() << "[REC-FAIL]" << sn << reason;
+                if (uiCtrl_) {
+                    uiCtrl_->appendLog(QDateTime::currentDateTime().toString("[hh:mm:ss] ")
+                        + tr("录像失败 [%1]：%2").arg(sn, reason));
+                }
+                if (!isRecording_) return;
+
+                isRecording_ = false;
+                // 停止其余相机的录像，保持所有相机状态一致
+                if (cameraMgr_) {
+                    const QList<QString> allSns = cameraMgr_->allCameraSns();
+                    for (const QString& otherSn : allSns) {
+                        if (otherSn == sn) continue;
+                        if (CameraView* other = cameraMgr_->getCamera(otherSn))
+                            other->stopRecording();
+                    }
+                }
+                if (uiCtrl_) {
+                    uiCtrl_->setRecording(false);
+                    uiCtrl_->setRecordSegmentIndex(0);
+                    uiCtrl_->setRecordSegmentElapsed("00:00");
+                    uiCtrl_->setRecordTotalElapsed("00:00");
+                }
+                ThemedMessageDialog::warning(this, tr("录像失败"), reason);
             });
 
             // 连接录像时长更新信号
@@ -583,6 +670,25 @@ void MainWindow::on_action_grap_triggered()
             return;
         }
 
+        // 截图前校验截图存储磁盘：磁盘不存在/未就绪时提示操作人员更换存储磁盘，
+        // 避免截图静默失败仍提示“截图保存”。
+        QString capturePath = uiCtrl_ ? uiCtrl_->screenshotPath() : QString();
+        if (capturePath.isEmpty()) capturePath = currentRecordOptions_.capturePath;
+        if (capturePath.isEmpty()) capturePath = "D:/SP_camera_capture";
+
+        QString storageErr;
+        if (!ensureStoragePathReady(capturePath, &storageErr)) {
+            const QString msg = tr("无法截图：%1。\n\n当前截图保存路径：%2\n\n请更换存储磁盘，或在“系统设置”中修改截图保存路径后重试。")
+                                    .arg(storageErr, capturePath);
+            qWarning().noquote() << "[SNAPSHOT] Storage unavailable:" << capturePath << storageErr;
+            if (uiCtrl_) {
+                uiCtrl_->appendLog(QDateTime::currentDateTime().toString("[hh:mm:ss] ")
+                    + tr("截图失败：%1").arg(storageErr));
+            }
+            ThemedMessageDialog::warning(this, tr("截图存储磁盘不可用"), msg);
+            return;
+        }
+
         qInfo() << "[SNAPSHOT] Multi-camera snapshot for" << activeSns.size() << "cameras:" << activeSns;
 
         int snapshotCount = 0;
@@ -611,6 +717,17 @@ void MainWindow::on_action_grap_triggered()
     }
 
     // 单相机模式
+    QString capturePath = uiCtrl_ ? uiCtrl_->screenshotPath() : QString();
+    if (capturePath.isEmpty()) capturePath = currentRecordOptions_.capturePath;
+    if (capturePath.isEmpty()) capturePath = "D:/SP_camera_capture";
+    QString storageErr;
+    if (!ensureStoragePathReady(capturePath, &storageErr)) {
+        const QString msg = tr("无法截图：%1。\n\n当前截图保存路径：%2\n\n请更换存储磁盘，或在“系统设置”中修改截图保存路径后重试。")
+                                .arg(storageErr, capturePath);
+        qWarning().noquote() << "[SNAPSHOT] Storage unavailable:" << capturePath << storageErr;
+        ThemedMessageDialog::warning(this, tr("截图存储磁盘不可用"), msg);
+        return;
+    }
     iscapturing_ = true;
 }
 
@@ -642,20 +759,32 @@ void MainWindow::on_action_startRecord_triggered()
         if (recordPath.isEmpty()) recordPath = currentRecordOptions_.recordPath;
         if (recordPath.isEmpty()) recordPath = "D:/SP_camera_record";
 
-        const QStorageInfo storage = storageForPath(recordPath);
-        const bool storageKnown = storage.isValid() && storage.isReady();
-        const qint64 availableBytes = storageKnown ? storage.bytesAvailable() : -1;
+        // 先校验存储磁盘是否真实存在/就绪，不可用时明确提示操作人员更换存储磁盘，
+        // 绝不进入“录像中”状态后再失败（否则界面会卡在录像状态）。
+        QString storageErr;
+        bool volumeKnown = false;
+        qint64 availableBytes = -1;
+        QString volumeRoot;
+        if (!ensureStoragePathReady(recordPath, &storageErr, &volumeKnown, &availableBytes, &volumeRoot)) {
+            const QString msg = tr("无法开始录像：%1。\n\n当前录像保存路径：%2\n\n请更换存储磁盘，或在“系统设置”中修改录像保存路径后重试。")
+                                    .arg(storageErr, recordPath);
+            qWarning().noquote() << "[REC-START] Storage unavailable:" << recordPath << storageErr;
+            if (uiCtrl_) {
+                uiCtrl_->appendLog(QDateTime::currentDateTime().toString("[hh:mm:ss] ")
+                    + tr("无法开始录像：%1").arg(storageErr));
+            }
+            ThemedMessageDialog::warning(this, tr("录像存储磁盘不可用"), msg);
+            return;
+        }
+
         qint64 requiredBytes = 1LL * 1024 * 1024 * 1024; // 1GB
 
         qInfo() << "[REC-START] Disk space check: path=" << recordPath
-                << "volume=" << (storageKnown ? storage.rootPath() : QString("<unresolved>"))
+                << "volume=" << (volumeKnown ? volumeRoot : QString("<unresolved>"))
                 << "available=" << (availableBytes >= 0 ? availableBytes / 1024 / 1024 : -1) << "MB"
                 << "required=" << (requiredBytes / 1024 / 1024) << "MB";
 
-        if (!storageKnown || availableBytes < 0) {
-            // 无法解析录像路径所在的卷（目录尚未创建、网络盘未就绪等）：跳过检查，避免误报
-            qWarning() << "[REC-START] Disk check skipped: cannot resolve volume for" << recordPath;
-        } else if (availableBytes < requiredBytes) {
+        if (volumeKnown && availableBytes >= 0 && availableBytes < requiredBytes) {
             QString msg = tr("警告：录像磁盘 %1 剩余空间不足 1GB（当前剩余：%2 MB），可能导致录像失败。\n\n是否继续录像？")
                             .arg(recordPath)
                             .arg(availableBytes / 1024 / 1024);
@@ -720,6 +849,24 @@ void MainWindow::on_action_startRecord_triggered()
             uiCtrl_->showMessage(tr("提示"), tr("请先打开相机预览再开始录制。"));
         }
         return;
+    }
+
+    {
+        QString recordPath = uiCtrl_ ? uiCtrl_->recordSavePath() : QString();
+        if (recordPath.isEmpty()) recordPath = currentRecordOptions_.recordPath;
+        if (recordPath.isEmpty()) recordPath = "D:/SP_camera_record";
+        QString storageErr;
+        if (!ensureStoragePathReady(recordPath, &storageErr)) {
+            const QString msg = tr("无法开始录像：%1。\n\n当前录像保存路径：%2\n\n请更换存储磁盘，或在“系统设置”中修改录像保存路径后重试。")
+                                    .arg(storageErr, recordPath);
+            qWarning().noquote() << "[REC-START] Storage unavailable:" << recordPath << storageErr;
+            if (uiCtrl_) {
+                uiCtrl_->appendLog(QDateTime::currentDateTime().toString("[hh:mm:ss] ")
+                    + tr("无法开始录像：%1").arg(storageErr));
+            }
+            ThemedMessageDialog::warning(this, tr("录像存储磁盘不可用"), msg);
+            return;
+        }
     }
 
     isRecording_ = true;

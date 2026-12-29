@@ -92,6 +92,7 @@ private:
 
     // ========== FFmpeg 相关 ==========
     bool encoderOpened_ = false;
+    bool headerWritten_ = false;   // 是否已成功写入文件头（决定关闭时是否写 trailer）
 
     AVFormatContext *fmtCtx_      = nullptr;
     AVCodecContext  *codecCtx_    = nullptr;
